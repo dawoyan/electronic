@@ -1,0 +1,162 @@
+package com.dawoyan.roomik.core
+
+import kotlinx.serialization.Serializable
+
+/** What a wall's outside (or a stone fence) is clad with. */
+@Serializable
+enum class Stone(val blockW: Int, val blockH: Int) {
+    PLASTER(0, 0),
+    /** Armenian tuf: facing blocks, laid in courses. */
+    TUF(500, 250),
+    TRAVERTINE(600, 300),
+    BASALT(400, 200),
+    BRICK(250, 65),
+    /** Concrete or cinder blocks. */
+    BLOCK(390, 190),
+}
+
+/** How the stones are laid: smooth (no joints), even courses, half-brick bond (small stones), or random rubble. */
+@Serializable
+enum class Pattern { SMOOTH, BLOCKS, BOND, RUBBLE }
+
+/** A cladding: [stone] of colour [color] (0xRRGGBB) laid in [pattern]. */
+@Serializable
+data class Facing(val stone: Stone, val color: Int, val pattern: Pattern = Pattern.BLOCKS)
+
+/** One stone on a face: from [t0] to [t1] mm along it, from [y0] to [y1] mm up, its colour a little lighter or darker. */
+class Cell(val t0: Double, val t1: Double, val y0: Double, val y1: Double, val color: Int)
+
+object Facings {
+    /** A stone in a colour people know it by. */
+    class Preset(val facing: Facing, val en: String, val ru: String, val hy: String) {
+        fun name(lang: String) = when (lang) { "ru" -> ru; "hy" -> hy; else -> en }
+    }
+
+    val presets = listOf(
+        Preset(Facing(Stone.TUF, 0xC98B85), "Tuf pink", "Туф розовый", "Վարդագույն տուֆ"),
+        Preset(Facing(Stone.TUF, 0xA9827A), "Tuf dirty pink", "Туф грязно-розовый", "Մոխրավարդագույն տուֆ"),
+        Preset(Facing(Stone.TUF, 0xC4704A), "Tuf orange", "Туф оранжевый", "Նարնջագույն տուֆ"),
+        Preset(Facing(Stone.TUF, 0xD6B46E), "Tuf yellow", "Туф жёлтый", "Դեղին տուֆ"),
+        Preset(Facing(Stone.TUF, 0x4A4342), "Tuf black", "Туф чёрный", "Սև տուֆ"),
+        Preset(Facing(Stone.TRAVERTINE, 0xEDE3CF), "Travertine ivory", "Травертин светлый", "Բաց տրավերտին"),
+        Preset(Facing(Stone.TRAVERTINE, 0xD9C29A), "Travertine beige", "Травертин бежевый", "Բեժ տրավերտին"),
+        Preset(Facing(Stone.TRAVERTINE, 0xD5AE6A), "Travertine yellow", "Травертин жёлтый", "Դեղին տրավերտին"),
+        Preset(Facing(Stone.BASALT, 0x34363A), "Basalt black", "Базальт чёрный", "Սև բազալտ"),
+        Preset(Facing(Stone.BASALT, 0x6A6D70), "Basalt grey", "Базальт серый", "Մոխրագույն բազալտ"),
+        Preset(Facing(Stone.BRICK, 0xA0523D, Pattern.BOND), "Brick red", "Кирпич красный", "Կարմիր աղյուս"),
+        Preset(Facing(Stone.BLOCK, 0x9C9C98, Pattern.BOND), "Concrete block", "Бетонный блок", "Բետոնե բլոկ"),
+        Preset(Facing(Stone.PLASTER, 0xF1EEE8, Pattern.SMOOTH), "Plaster", "Штукатурка", "Սվաղ"),
+    )
+
+    /** Colours to pick for any stone, beyond the presets. */
+    val colors = listOf(0xC98B85, 0xA9827A, 0xC4704A, 0xD6B46E, 0x4A4342, 0xEDE3CF, 0xD9C29A, 0x34363A, 0x6A6D70, 0xA0523D, 0x9C9C98, 0xF1EEE8, 0x8E9E7A, 0x7D5A44)
+
+    fun stoneName(s: Stone, lang: String): String = when (s) {
+        Stone.PLASTER -> when (lang) { "ru" -> "Штукатурка"; "hy" -> "Սվաղ"; else -> "Plaster" }
+        Stone.TUF -> when (lang) { "ru" -> "Туф"; "hy" -> "Տուֆ"; else -> "Tuf" }
+        Stone.TRAVERTINE -> when (lang) { "ru" -> "Травертин"; "hy" -> "Տրավերտին"; else -> "Travertine" }
+        Stone.BASALT -> when (lang) { "ru" -> "Базальт"; "hy" -> "Բազալտ"; else -> "Basalt" }
+        Stone.BRICK -> when (lang) { "ru" -> "Кирпич"; "hy" -> "Աղյուս"; else -> "Brick" }
+        Stone.BLOCK -> when (lang) { "ru" -> "Блок"; "hy" -> "Բլոկ"; else -> "Block" }
+    }
+
+    /** The preset name when [f] is one, else the stone's name. */
+    fun name(f: Facing, lang: String): String =
+        (presets.firstOrNull { it.facing == f } ?: presets.firstOrNull { it.facing.stone == f.stone && it.facing.color == f.color })?.name(lang)
+            ?: stoneName(f.stone, lang)
+
+    /** Mortar between the stones: a shade darker (lighter for dark stone). */
+    fun mortar(f: Facing): Int {
+        val lum = ((f.color shr 16 and 255) * 3 + (f.color shr 8 and 255) * 6 + (f.color and 255)) / 10
+        return if (lum < 90) shade(f.color, 1.45) else shade(f.color, 0.72)
+    }
+
+    fun shade(c: Int, k: Double): Int {
+        fun ch(v: Int) = (v * k).toInt().coerceIn(0, 255)
+        return (ch(c shr 16 and 255) shl 16) or (ch(c shr 8 and 255) shl 8) or ch(c and 255)
+    }
+
+    const val JOINT = 10.0
+
+    /**
+     * The stones on a face [len] mm long and [h] mm high, laid as [f] says; [seed] keeps each face's own look
+     * (the same each time it is drawn). Empty for a smooth face.
+     */
+    fun cells(f: Facing, len: Double, h: Double, seed: Int, y0: Double = 0.0): List<Cell> {
+        if (f.pattern == Pattern.SMOOTH || f.stone == Stone.PLASTER || len < 20 || h < 20) return emptyList()
+        val rnd = java.util.Random(seed * 7919L + 17)
+        val bw = (if (f.stone.blockW > 0) f.stone.blockW else 500).toDouble()
+        val bh = (if (f.stone.blockH > 0) f.stone.blockH else 250).toDouble()
+        val out = ArrayList<Cell>()
+        fun col() = shade(f.color, 0.92 + rnd.nextDouble() * 0.16)
+        var y = y0; var row = 0
+        while (y < h - 1) {
+            val rh = if (f.pattern == Pattern.RUBBLE) bh * (0.6 + rnd.nextDouble() * 0.8) else bh
+            val y1 = minOf(h, y + rh)
+            var t = when (f.pattern) {
+                Pattern.RUBBLE -> -rnd.nextDouble() * bw * 0.8
+                else -> if (row % 2 == 1) -bw / 2 else 0.0
+            }
+            while (t < len - 1) {
+                val w = if (f.pattern == Pattern.RUBBLE) bw * (0.5 + rnd.nextDouble() * 1.0) else bw
+                val a = maxOf(0.0, t); val b = minOf(len, t + w)
+                if (b - a > 5) out += Cell(a, b, y, y1, col())
+                t += w
+            }
+            y = y1; row++
+        }
+        return out
+    }
+
+    /** [cells] with the rectangles [holes] (t0, t1, y0, y1) cut out of them. */
+    fun cut(cells: List<Cell>, holes: List<DoubleArray>): List<Cell> {
+        var cur = cells
+        for (hl in holes) {
+            val next = ArrayList<Cell>(cur.size + 8)
+            for (c in cur) {
+                if (c.t1 <= hl[0] || c.t0 >= hl[1] || c.y1 <= hl[2] || c.y0 >= hl[3]) { next += c; continue }
+                if (c.t0 < hl[0]) next += Cell(c.t0, hl[0], c.y0, c.y1, c.color)
+                if (c.t1 > hl[1]) next += Cell(hl[1], c.t1, c.y0, c.y1, c.color)
+                val a = maxOf(c.t0, hl[0]); val b = minOf(c.t1, hl[1])
+                if (c.y0 < hl[2]) next += Cell(a, b, c.y0, hl[2], c.color)
+                if (c.y1 > hl[3]) next += Cell(a, b, hl[3], c.y1, c.color)
+            }
+            cur = next
+        }
+        return cur
+    }
+
+    /** How many of wall [w]'s two long faces are clad: those to the outside, or both when it has none (or two). */
+    fun cladSides(plan: Plan, w: Wall, rooms: List<Room>): Int {
+        val a = plan.pos(w.a) ?: return 0; val b = plan.pos(w.b) ?: return 0
+        if ((b - a).len < 1) return 0
+        val m = (a + b) * 0.5; val n = (b - a).norm().left() * (w.thickness / 2.0 + 80)
+        val l = rooms.none { Geo.inside(m + n, it.polygon) }; val r = rooms.none { Geo.inside(m - n, it.polygon) }
+        return if (l == r) 2 else 1
+    }
+
+    /** m² of each stone over the whole house: clad wall faces less their doors and windows, stone fences both sides. */
+    fun areas(root: Plan): Map<Facing, Double> {
+        val out = LinkedHashMap<Facing, Double>()
+        for (plan in root.allFloors) {
+            val rooms = Rooms.detect(plan)
+            val cuts = Interior.openings(plan)
+            for (w in plan.walls) {
+                val f = w.facing ?: continue
+                val sides = cladSides(plan, w, rooms)
+                val holes = cuts[w.id].orEmpty().sumOf { (it.t1 - it.t0) * minOf(it.opening.height, plan.heightOf(w) - it.opening.sill).coerceAtLeast(0) }
+                val mm2 = (plan.length(w) * plan.heightOf(w) - holes).coerceAtLeast(0.0) * sides
+                out[f] = (out[f] ?: 0.0) + mm2 / 1e6
+            }
+            for (fe in plan.fences) {
+                val f = Fences.facingOf(fe) ?: continue
+                out[f] = (out[f] ?: 0.0) + Fences.faceArea(fe)
+            }
+        }
+        return out
+    }
+
+    /** About how many stones cover [m2] of [f] (10 % to spare); 0 for plaster. */
+    fun blocks(f: Facing, m2: Double): Int =
+        if (f.stone.blockW == 0) 0 else Math.ceil(m2 * 1e6 * 1.1 / (f.stone.blockW * f.stone.blockH)).toInt()
+}
