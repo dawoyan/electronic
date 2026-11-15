@@ -24,13 +24,13 @@ class MainActivity : ComponentActivity() {
     private fun take(intent: Intent?) {
         val uri = intent?.data ?: return
         if (uri.scheme == "roomik") vm.openLink(uri.getQueryParameter("plan"), uri.getQueryParameter("room"))
-        // a 3D model from Idea 3D: put on the plan open now, or on the next one opened
+        // a 3D model from Idea 3D: into the library of 3D assets (or, back from an edit, in place of what it was)
         if (intent.action == ACTION_IMPORT_MODEL || intent.action == Intent.ACTION_VIEW && uri.scheme == "content") runCatching {
             val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
             val file = com.dawoyan.roomik.ui.fileNameOf(this, uri)
             val name = intent.getStringExtra("name")?.takeIf { it.isNotBlank() } ?: file.substringBeforeLast('.')
-            vm.pendingModel = name to (file to bytes)
-            if (vm.screen != Screen.EDITOR) android.widget.Toast.makeText(this, R.string.open_plan_first, android.widget.Toast.LENGTH_LONG).show()
+            vm.receiveModel(name, file, bytes)
+            if (vm.pendingModel != null && vm.screen != Screen.EDITOR) android.widget.Toast.makeText(this, R.string.open_plan_first, android.widget.Toast.LENGTH_LONG).show()
         }.onFailure { android.util.Log.e("Roomik", "model not read", it) }
     }
 

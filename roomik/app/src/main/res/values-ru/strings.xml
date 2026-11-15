@@ -462,4 +462,13 @@
     <string name="hint_road">Касайтесь поворотов дороги; последний ещё раз (или ✓) — готово</string>
     <string name="gate_kind">Тип</string>
     <string name="roads_sec">Дороги и дорожки</string>
+    <string name="assets_3d">3D-модели</string>
+    <string name="asset_added">«%s» добавлена в 3D-модели (Интерьер → 📦 3D-модели)</string>
+    <string name="asset_tap">Коснитесь, куда поставить «%s»</string>
+    <string name="asset_where">Куда</string>
+    <string name="assets_empty">Пока нет 3D-моделей. Отправьте модель из Idea 3D (Экспорт 3D → Roomik) или добавьте файл 3MF / STL / OBJ.</string>
+    <string name="asset_insert">Вставить</string>
+    <string name="asset_from_file">Файл</string>
+    <string name="asset_delete_q">Убрать модель из библиотеки? Копии на планах останутся.</string>
+    <string name="close">Закрыть</string>
 </resources>

@@ -462,4 +462,13 @@
     <string name="hint_road">Հպեք ճանապարհի շրջադարձերին, վերջինին՝ նորից (կամ ✓)</string>
     <string name="gate_kind">Տեսակ</string>
     <string name="roads_sec">Ճանապարհներ</string>
+    <string name="assets_3d">3D մոդելներ</string>
+    <string name="asset_added">«%s»-ը ավելացվեց 3D մոդելներում (Ինտերիեր → 📦 3D մոդելներ)</string>
+    <string name="asset_tap">Հպեք, թե ուր դնել «%s»-ը</string>
+    <string name="asset_where">Ուր</string>
+    <string name="assets_empty">3D մոդելներ դեռ չկան։ Ուղարկեք Idea 3D-ից (Export 3D → Roomik) կամ ավելացրեք 3MF / STL / OBJ ֆայլ։</string>
+    <string name="asset_insert">Տեղադրել</string>
+    <string name="asset_from_file">Ֆայլ</string>
+    <string name="asset_delete_q">Հեռացնե՞լ մոդելը գրադարանից։ Պլանների վրա պատճենները կմնան։</string>
+    <string name="close">Փակել</string>
 </resources>

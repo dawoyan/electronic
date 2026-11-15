@@ -313,6 +313,8 @@ class EditorState {
     var fenceKind by mutableStateOf(FenceKind.PICKET)
     /** The gate the Gate tool puts in a wall or fence. */
     var gateKind by mutableStateOf(GateKind.SLIDING)
+    /** The library of 3D assets is open. */
+    var assetsOpen by mutableStateOf(false)
     /** The road the Road tool draws: its surface and width, mm. */
     var surface by mutableStateOf(Surface.ASPHALT)
     var roadWidth by mutableStateOf(3500)
@@ -405,6 +407,7 @@ fun EditorScreen(vm: AppViewModel) {
                 }
             }
             if (back != null) {
+                vm.saveAsset(clean, parts)
                 vm.commitHouse(r.withFloor(f, back.first))
                 if (vm.floor != f) vm.selectFloor(f)
                 ed.tool = Tool.INTERIOR; ed.sel = Sel.ModelSel(back.second); ed.toastText = modelPlaced.format(clean)
@@ -412,10 +415,14 @@ fun EditorScreen(vm: AppViewModel) {
             }
         }
         val plan0 = vm.plan ?: plan
-        val mid = if (ed.size.width > 0) ed.toWorld(Offset(ed.size.width / 2f, ed.size.height / 2f)) else P(0.0, 0.0)
-        val (after, id) = PlanOps.putModel(plan0, clean, parts, P((mid.x / 50).roundToInt() * 50.0, (mid.y / 50).roundToInt() * 50.0))
-        vm.commit(after, plan0)
-        ed.tool = Tool.INTERIOR; ed.sel = Sel.ModelSel(id); ed.toastText = modelPlaced.format(clean)
+        vm.saveAsset(clean, parts)
+        // a model of that name on this floor ("⇅ Replace"): its parts replaced; else it waits in the library
+        plan0.models.firstOrNull { it.name == clean }?.let { old ->
+            vm.commit(PlanOps.updateModel(plan0, old.copy(parts = parts, yard = null)), plan0)
+            ed.tool = Tool.INTERIOR; ed.sel = Sel.ModelSel(old.id); ed.toastText = modelPlaced.format(clean)
+            return@LaunchedEffect
+        }
+        ed.assetsOpen = true
     }
     // "Send to elektronik": each board on its own (with all its loads), or the whole plan at once
     var sendPick by remember { mutableStateOf(false) }
@@ -1359,6 +1366,12 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                     }
                                 }
                             }
+                        }
+                        vm.assetToPlace != null && h !is Sel.ModelSel -> {
+                            val a = vm.assetToPlace!!
+                            val q = snap(before, w).first
+                            val (after, id) = PlanOps.addModel(before, a.name, a.parts, q)
+                            vm.commit(after, before); ed.sel = Sel.ModelSel(id); vm.assetToPlace = null
                         }
                         ed.tool == Tool.INTERIOR && ed.yardKind != null -> {
                             // a yard construction from its usual sizes, its name numbered
@@ -2453,6 +2466,14 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
         replaceFor = null
     }
     if (showViews && model != null) ModelViewsDialog(model) { showViews = false }
+    val tapWhereAsset = stringResource(R.string.asset_tap)
+    if (ed.assetsOpen) AssetsDialog(vm, onAddFile = { replaceFor = null; modelPicker.launch(arrayOf("*/*")) }, onDismiss = { ed.assetsOpen = false }) { a, fl ->
+        ed.assetsOpen = false
+        if (fl != vm.floor) vm.selectFloor(fl)
+        finishDrawing(vm, ed); ed.tool = Tool.INTERIOR; ed.outdoor = fl == SITE; ed.itemKind = null; ed.yardKind = null; ed.sel = null
+        vm.assetToPlace = a
+        ed.toastText = tapWhereAsset.format(a.name)
+    }
     if (editModelZ && model != null) TextDialog(model.name, stringResource(R.string.model_z_cm), cm(model.z.toDouble()), numeric = true, onDismiss = { editModelZ = false }) { t ->
         editModelZ = false
         t.replace(',', '.').toDoubleOrNull()?.let { vm.commit(PlanOps.updateModel(plan, model.copy(z = (it * 10).roundToInt().coerceIn(-5000, 50000)))) }
@@ -2665,6 +2686,11 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         FilterChip(!outside, onClick = { ed.outdoor = false; ed.yardKind = null }, label = { Text("🛋 " + stringResource(R.string.tool_interior)) })
                         FilterChip(outside, onClick = { ed.outdoor = true; ed.itemKind = null }, label = { Text("🌳 " + stringResource(R.string.yard)) })
                         Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                        // the library of 3D assets (from Idea 3D or files): choose one and the floor, then tap where it goes
+                        val placing = vm.assetToPlace
+                        FilterChip(placing != null || ed.assetsOpen, onClick = { if (placing != null) vm.assetToPlace = null else ed.assetsOpen = true },
+                            label = { Text(if (placing != null) "✓ " + placing.name else "📦 " + stringResource(R.string.assets_3d) + " ▾", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.widthIn(max = 200.dp))
                         if (outside) {
                             // a yard construction: its settings first, then a tap on the plan puts it there
                             for (k in YardKind.entries) FilterChip(ed.yardKind == k, onClick = { if (ed.yardKind == k) { ed.yardKind = null; ed.yardSpec = null } else ed.yardSetup = k },
@@ -2679,9 +2705,6 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                                     ids.map { itemName(it) + if (it == ed.itemKind) " ✓" else "" }) { i -> ed.itemKind = ids[i]; ed.yardKind = null }
                             }
                         }
-                        // a 3D model from Idea 3D (3MF keeps its colours), or STL / OBJ
-                        AssistChip(onClick = { replaceFor = null; modelPicker.launch(arrayOf("*/*")) }, label = { Text("＋ " + stringResource(R.string.model_3d)) },
-                            leadingIcon = { Icon(Icons.Default.ViewInAr, null, Modifier.size(16.dp)) })
                     }
                 }
             }

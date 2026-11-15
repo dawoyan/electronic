@@ -9,6 +9,8 @@ import com.dawoyan.roomik.core.P
 import com.dawoyan.roomik.core.Plan
 import com.dawoyan.roomik.core.Rooms
 import com.dawoyan.roomik.core.PlanJson
+import kotlinx.coroutines.launch
+import com.dawoyan.roomik.core.allFloors
 import com.dawoyan.roomik.core.PlanOps
 import com.dawoyan.roomik.core.floor
 import com.dawoyan.roomik.core.withFloor
@@ -72,6 +74,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The settings last chosen for each kind of yard construction, offered again next time. */
     val lastYard = HashMap<com.dawoyan.roomik.core.YardKind, com.dawoyan.roomik.core.YardSpec>()
     var pendingModel by mutableStateOf<Pair<String, Pair<String, ByteArray>>?>(null)
+
+    // The library of 3D assets: one JSON file each in filesDir/assets, shared by all plans.
+    private val assetDir = File(app.filesDir, "assets").apply { mkdirs() }
+    var assets by mutableStateOf(loadAssets()); private set
+    /** A library model chosen to put on the plan: placed where the plan is tapped next. */
+    var assetToPlace by mutableStateOf<com.dawoyan.roomik.core.Asset?>(null)
+
+    private fun loadAssets(): List<com.dawoyan.roomik.core.Asset> {
+        // the first time: every 3D model already on a plan goes into the library
+        if (!prefs.getBoolean("assetsCollected", false)) {
+            val seen = HashSet<String>()
+            for (pl in plans) for (fl in pl.allFloors) for (m in fl.models) if (m.yard == null && m.parts.isNotEmpty() && seen.add(m.name))
+                writeAsset(com.dawoyan.roomik.core.Asset(UUID.randomUUID().toString(), m.name, m.parts, pl.updatedAt))
+            prefs.edit().putBoolean("assetsCollected", true).apply()
+        }
+        return (assetDir.listFiles { f -> f.name.endsWith(".json") } ?: emptyArray())
+            .mapNotNull { runCatching { com.dawoyan.roomik.core.AssetJson.decode(it.readText()) }.getOrNull() }
+            .sortedByDescending { it.updatedAt }
+    }
+
+    private fun writeAsset(a: com.dawoyan.roomik.core.Asset) {
+        val tmp = File(assetDir, "${a.id}.json.tmp")
+        tmp.writeText(com.dawoyan.roomik.core.AssetJson.encode(a))
+        tmp.renameTo(File(assetDir, "${a.id}.json"))
+    }
+
+    /** Keeps [parts] in the library as [name]: one of that name already there is replaced (sent again from Idea 3D). */
+    fun saveAsset(name: String, parts: List<com.dawoyan.roomik.core.ModelPart>): com.dawoyan.roomik.core.Asset {
+        val old = assets.firstOrNull { it.name == name }
+        val a = com.dawoyan.roomik.core.Asset(old?.id ?: UUID.randomUUID().toString(), name, parts, System.currentTimeMillis())
+        writeAsset(a)
+        assets = listOf(a) + assets.filter { it.id != a.id }
+        return a
+    }
+
+    fun renameAsset(a: com.dawoyan.roomik.core.Asset, name: String) {
+        val n = a.copy(name = name.trim().ifEmpty { a.name })
+        writeAsset(n); assets = assets.map { if (it.id == n.id) n else it }
+    }
+
+    /**
+     * A model sent here (from Idea 3D, or a file opened with Roomik). One coming back from an edit ("#rk…" in its name)
+     * waits for the editor, to replace what it was made from; any other goes into the library.
+     */
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    override fun onCleared() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
+
+    fun receiveModel(name: String, file: String, bytes: ByteArray) {
+        if (name.contains(Regex("#rk-?\\d+[mi]\\d+"))) { pendingModel = name to (file to bytes); return }
+        val ctx = getApplication<Application>()
+        scope.launch {
+            val parts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { com.dawoyan.roomik.core.Models.read(file, bytes) }.getOrNull() }
+            if (parts == null) { android.widget.Toast.makeText(ctx, com.dawoyan.roomik.R.string.model_bad, android.widget.Toast.LENGTH_LONG).show(); return@launch }
+            saveAsset(name, parts)
+            android.widget.Toast.makeText(ctx, ctx.getString(com.dawoyan.roomik.R.string.asset_added, name), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun deleteAsset(a: com.dawoyan.roomik.core.Asset) {
+        File(assetDir, "${a.id}.json").delete()
+        assets = assets.filter { it.id != a.id }
+    }
     var showPillarGrid by mutableStateOf(prefs.getBoolean("pillarGrid", true)); private set
     fun showPillarGridOn(v: Boolean) { showPillarGrid = v; prefs.edit().putBoolean("pillarGrid", v).apply() }
     fun showDimsOn(v: Boolean) { showDims = v; prefs.edit().putBoolean("showDims", v).apply() }

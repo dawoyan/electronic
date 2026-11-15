@@ -462,4 +462,13 @@
     <string name="hint_road">Tap the road\'s turns; tap the last one again (or ✓) to finish</string>
     <string name="gate_kind">Kind</string>
     <string name="roads_sec">Roads and paths</string>
+    <string name="assets_3d">3D assets</string>
+    <string name="asset_added">“%s” added to 3D assets (Interior → 📦 3D assets)</string>
+    <string name="asset_tap">Tap where “%s” goes</string>
+    <string name="asset_where">Put it on</string>
+    <string name="assets_empty">No 3D assets yet. Send a model from Idea 3D (Export 3D → Roomik) or add a 3MF / STL / OBJ file.</string>
+    <string name="asset_insert">Insert</string>
+    <string name="asset_from_file">File</string>
+    <string name="asset_delete_q">Remove this model from the library? Copies already on plans stay.</string>
+    <string name="close">Close</string>
 </resources>

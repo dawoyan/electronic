@@ -318,6 +318,14 @@ object PlanOps {
         return plan.copy(models = plan.models + Model3D(id, name, at.x.roundToInt(), at.y.roundToInt(), parts = parts)) to id
     }
 
+    /** A new copy of a library model on [plan] at [at]; a second copy of the same name gets a number. */
+    fun addModel(plan: Plan, name: String, parts: List<ModelPart>, at: P): Pair<Plan, Int> {
+        val names = plan.models.map { it.name }.toSet()
+        val nm = if (name !in names) name else (2..999).map { "$name $it" }.first { it !in names }
+        val id = (plan.models.maxOfOrNull { it.id } ?: 0) + 1
+        return plan.copy(models = plan.models + Model3D(id, nm, at.x.roundToInt(), at.y.roundToInt(), parts = parts)) to id
+    }
+
     fun updateModel(plan: Plan, m: Model3D): Plan = plan.copy(models = plan.models.map { if (it.id == m.id) m else it })
     fun deleteModel(plan: Plan, id: Int): Plan = plan.copy(models = plan.models.filter { it.id != id })
 
