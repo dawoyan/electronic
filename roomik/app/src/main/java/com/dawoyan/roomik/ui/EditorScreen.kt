@@ -267,6 +267,8 @@ class EditorState {
     var areaAllFloors by mutableStateOf(false)
     /** Taps add walls to those picked (or take them out), to change many at once. */
     var pickWalls by mutableStateOf(false)
+    /** A side of the picked wall tapped on the plan (its L / R arrow): its stone is chosen next. */
+    var facingSide by mutableStateOf<Facings.Side?>(null)
     /** The rectangle being drawn (plan mm). */
     var box by mutableStateOf<Pair<P, P>?>(null)
     /** Pick pillars by rectangle (else wall corners). */
@@ -1153,6 +1155,10 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     val link = ed.linking
                     val pickedFence = (ed.sel as? Sel.FenceSel)?.let { s -> before.fences.firstOrNull { it.id == s.id } }
                     val onFence = pickedFence?.let { Fences.project(it, w) }?.takeIf { it.second <= (if (gateMode) 70.dp else 40.dp).toPx() / ed.scale }
+                    val sideHit = (ed.sel as? Sel.WallSel)?.let { ws -> WallShapes.build(before).firstOrNull { it.wall.id == ws.id } }?.let { sh ->
+                        listOf(Facings.Side.LEFT to 1.0, Facings.Side.RIGHT to -1.0).firstOrNull { (_, sg) ->
+                            (sideBadge(sh, sg, ed, 26.dp.toPx()).first + (sh.b - sh.a).norm().left() * (sg * 6.dp.toPx() / ed.scale) - w).len * ed.scale < 24.dp.toPx() }?.first
+                    }
                     val gateHit = if (pickedFence != null && onFence != null) Fences.openings(pickedFence).indexOfFirst { (g0, g1) -> onFence.first in g0..g1 }.takeIf { it >= 0 } else null
                     when {
                         // a gate put in the fence picked, or the picked gate moved, where it is tapped
@@ -1167,6 +1173,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                         }
                         // a gate of the fence picked is picked by tapping it
                         gateHit != null -> ed.gateIndex = gateHit
+                        // the L / R arrow of the wall picked: choose the stone for that side
+                        sideHit != null -> ed.facingSide = sideHit
                         // picking many walls: a tap adds the wall under it, or takes it out again
                         ed.pickWalls -> hits(before, w).firstOrNull { it is Sel.WallSel }?.let { hw ->
                             val id = (hw as Sel.WallSel).id
@@ -1450,11 +1458,21 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
             if (s.wall.id in clashing) drawPath(path(s.outline), Color(0xFFE0353B).copy(alpha = blink))
             if (on && sel is Sel.WallSel) {
-                // its two sides, to put a stone on one of them
-                val d = (s.b - s.a).norm(); val off = d.left() * (s.wall.thickness / 2.0 + 26.dp.toPx() / ed.scale)
+                // its two sides, each an arrow out of it to tap and put a stone on that side
+                val d = (s.b - s.a).norm()
                 val st = TextStyle(fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                label(tm, "L", ed.toScreen(s.mid + off), st, accent)
-                label(tm, "R", ed.toScreen(s.mid - off), st, accent)
+                val (fl, fr) = Facings.sides(plan, s.wall, rooms)
+                for ((name, sign) in listOf("L" to 1.0, "R" to -1.0)) {
+                    val c = sideBadge(s, sign, ed, 26.dp.toPx())
+                    val dir = d.left() * sign
+                    val tip = ed.toScreen(c.first + dir * (24.dp.toPx() / ed.scale).toDouble())
+                    val base = ed.toScreen(c.first + dir * (12.dp.toPx() / ed.scale).toDouble())
+                    val side = Offset((d.x * 7.dp.toPx()).toFloat(), (d.y * 7.dp.toPx()).toFloat())
+                    drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(base.x + side.x, base.y + side.y); lineTo(base.x - side.x, base.y - side.y); close() }, accent)
+                    val f = if (sign > 0) fl else fr
+                    label(tm, name, ed.toScreen(c.first), st, if (f != null) Color(0xFF000000 or f.color.toLong()).copy(alpha = 1f) else accent)
+                    if (f != null) drawCircle(accent, 13.dp.toPx(), ed.toScreen(c.first), style = Stroke(2.dp.toPx()))
+                }
             }
             // clad with stone: a band of its colour along the clad face(s)
             val (fL, fR) = Facings.sides(plan, s.wall, rooms)
@@ -2292,6 +2310,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     var widthFor by remember { mutableStateOf<Set<Int>?>(null) }
     var heightFor by remember { mutableStateOf<Set<Int>?>(null) }
     var facingFor by remember { mutableStateOf<Set<Int>?>(null) }
+    var facingSideStart by remember { mutableStateOf<Facings.Side?>(null) }
     var facingFence by remember { mutableStateOf(false) }
     var fenceWidth by remember { mutableStateOf(false) }
     val wallsText = stringResource(R.string.n_walls)
@@ -2313,13 +2332,16 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                 vm.commit(PlanOps.editWalls(plan, ids) { it.copy(height = mm) }) }
         }
     }
+    ed.facingSide?.let { sd -> if (wall != null) { facingFor = setOf(wall.id); facingSideStart = sd }; ed.facingSide = null }
     facingFor?.let { ids ->
         val ws = plan.walls.filter { it.id in ids }
-        val sides = if (ws.size == 1) listOf(Facings.Side.OUTSIDE, Facings.Side.LEFT, Facings.Side.RIGHT, Facings.Side.BOTH)
-            else listOf(Facings.Side.OUTSIDE, Facings.Side.INSIDE, Facings.Side.BOTH)
-        FacingDialog(null, allowNone = true, sides = sides,
-            current = { side -> ws.firstNotNullOfOrNull { Facings.current(plan, it, rooms, side) } }, onDismiss = { facingFor = null }) { side, f ->
-            facingFor = null
+        // "Outside" only where a wall has an outside face (not a wall inside the house)
+        val hasOut = ws.any { w -> Facings.outsides(plan, w, rooms).let { it.first || it.second } }
+        val sides = (if (hasOut) listOf(Facings.Side.OUTSIDE) else emptyList()) +
+            if (ws.size == 1) listOf(Facings.Side.LEFT, Facings.Side.RIGHT, Facings.Side.BOTH) else listOf(Facings.Side.INSIDE, Facings.Side.BOTH)
+        FacingDialog(null, allowNone = true, sides = sides, initialSide = facingSideStart?.takeIf { it in sides },
+            current = { side -> ws.firstNotNullOfOrNull { Facings.current(plan, it, rooms, side) } }, onDismiss = { facingFor = null; facingSideStart = null }) { side, f ->
+            facingFor = null; facingSideStart = null
             vm.commit(PlanOps.editWalls(plan, ids) { Facings.put(plan, it, rooms, side, f) })
         }
     }
@@ -3682,7 +3704,16 @@ private fun LabelsChip(vm: AppViewModel) {
 @Composable
 private fun RowScope.PropsRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Row(modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+    // the first ones, as many as fit whole, in a row that does not scroll; ⋯ has them all
+    val scope = this
+    androidx.compose.ui.layout.Layout(content = { with(scope) { content() } }, modifier = modifier.weight(1f).clipToBounds()) { ms, cs ->
+        val gap = 4.dp.roundToPx()
+        val ps = ms.map { it.measure(androidx.compose.ui.unit.Constraints(maxHeight = cs.maxHeight)) }
+        val shown = ArrayList<androidx.compose.ui.layout.Placeable>(); var x = 0
+        for (p in ps) { if (x + p.width > cs.maxWidth) break; shown += p; x += p.width + gap }
+        val h = (ps.maxOfOrNull { it.height } ?: 0).coerceIn(cs.minHeight, cs.maxHeight)
+        layout(cs.maxWidth, h) { var px = 0; for (p in shown) { p.placeRelative(px, (h - p.height) / 2); px += p.width + gap } }
+    }
     IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.more)) }
     if (open) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { open = false }) {
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
@@ -4051,3 +4082,10 @@ private fun FacingChip(f: Facing?, mixed: Boolean = false, onClick: () -> Unit) 
 }
 
 private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+/** Where the L (sign 1) or R (-1) badge of wall shape [s] is, plan mm, [gapPx] off its face; and the stone on that side. */
+private fun sideBadge(s: com.dawoyan.roomik.core.WallShape, sign: Double, ed: EditorState, gapPx: Float): Pair<P, Facing?> {
+    val d = (s.b - s.a).norm()
+    val f = if (sign > 0) s.wall.left else s.wall.right
+    return s.mid + d.left() * (sign * (s.wall.thickness / 2.0 + gapPx / ed.scale)) to f
+}

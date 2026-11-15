@@ -126,12 +126,36 @@ object Facings {
         return cur
     }
 
-    /** Which of wall [w]'s long sides look outside (no closed room there): left, right (from corner a to b). */
+    /**
+     * Which of wall [w]'s long sides look outside: left, right (from corner a to b). A side is inside when it is in a
+     * room, or walled in all round even where the walls do not close into rooms (a gap, a doorway left open).
+     */
     fun outsides(plan: Plan, w: Wall, rooms: List<Room>): Pair<Boolean, Boolean> {
         val a = plan.pos(w.a) ?: return false to false; val b = plan.pos(w.b) ?: return false to false
         if ((b - a).len < 1) return false to false
-        val m = (a + b) * 0.5; val n = (b - a).norm().left() * (w.thickness / 2.0 + 80)
-        return rooms.none { Geo.inside(m + n, it.polygon) } to rooms.none { Geo.inside(m - n, it.polygon) }
+        val n = (b - a).norm().left() * (w.thickness / 2.0 + 80)
+        fun out(sign: Double): Boolean {
+            // three spots along the wall: most of them decide
+            val inside = listOf(0.3, 0.5, 0.7).count { f ->
+                val p = a + (b - a) * f + n * sign
+                rooms.any { Geo.inside(p, it.polygon) } || enclosed(plan, p, w.id)
+            }
+            return inside < 2
+        }
+        return out(1.0) to out(-1.0)
+    }
+
+    /** Walls all round [p]: rays in 8 ways, at least 7 meet a wall (other than [skip]). */
+    private fun enclosed(plan: Plan, p: P, skip: Int): Boolean {
+        val segs = plan.walls.filter { it.id != skip }.mapNotNull { w -> val a = plan.pos(w.a); val b = plan.pos(w.b); if (a == null || b == null) null else a to b }
+        if (segs.size < 3) return false
+        var hits = 0
+        for (k in 0 until 8) {
+            val ang = Math.PI / 4 * k + 0.1
+            val far = p + P(Math.cos(ang), Math.sin(ang)) * 80000.0
+            if (segs.any { (a, b) -> Geo.intersect(p, far, a, b) != null }) hits++
+        }
+        return hits >= 7
     }
 
     /** How many of [w]'s long faces look outside. */
@@ -145,7 +169,8 @@ object Facings {
         if (w.left != null || w.right != null) return w.left to w.right
         val f = w.facing ?: return null to null
         val (l, r) = outsides(plan, w, rooms)
-        return (if (l || l == r) f else null) to (if (r || l == r) f else null)
+        // standing alone: both faces; inside the house it has no outside face, so none
+        return (if (l) f else null) to (if (r) f else null)
     }
 
     /** Which faces of a wall a stone is put on. */

@@ -66,10 +66,11 @@ fun FacingDialog(
     sides: List<Facings.Side> = emptyList(),
     /** What is on those faces now. */
     current: (Facings.Side) -> Facing? = { null },
+    initialSide: Facings.Side? = null,
     onOk: (Facings.Side, Facing?) -> Unit,
 ) {
     val lang = language()
-    var side by remember { mutableStateOf(sides.firstOrNull() ?: Facings.Side.OUTSIDE) }
+    var side by remember { mutableStateOf(initialSide ?: sides.firstOrNull() ?: Facings.Side.OUTSIDE) }
     var f by remember { mutableStateOf(initial ?: current(side) ?: Facings.presets[1].facing) }
     AlertDialog(
         onDismissRequest = onDismiss,
