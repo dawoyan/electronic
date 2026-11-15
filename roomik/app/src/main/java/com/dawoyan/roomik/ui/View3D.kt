@@ -548,7 +548,11 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         }
     }
 
-    /** Each photo stands upright far out on its side of the plot, facing it, its bottom on the ground. */
+    /**
+     * The photos as one view all round: each covers its quarter (and blends into the next one at the seams). Its upper
+     * half (the sky and what is far) stands up on a ring round the plot; its lower half (the near ground) lies on the
+     * ground, coming in towards the house and fading into the grass, so the house stands in the picture.
+     */
     private fun drawPhotos(mvp: FloatArray, eye: FloatArray) {
         if (photoTex.all { it == 0 }) return
         if (photoProgram == 0) {
@@ -556,39 +560,77 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             for ((type, src) in listOf(GLES20.GL_VERTEX_SHADER to PHOTO_VS, GLES20.GL_FRAGMENT_SHADER to PHOTO_FS)) {
                 val sh = GLES20.glCreateShader(type); GLES20.glShaderSource(sh, src); GLES20.glCompileShader(sh); GLES20.glAttachShader(prog, sh)
             }
-            GLES20.glBindAttribLocation(prog, 0, "aPos"); GLES20.glBindAttribLocation(prog, 1, "aUv")
+            GLES20.glBindAttribLocation(prog, 0, "aPos"); GLES20.glBindAttribLocation(prog, 1, "aUv"); GLES20.glBindAttribLocation(prog, 2, "aA")
             GLES20.glLinkProgram(prog); photoProgram = prog
         }
         GLES20.glUseProgram(photoProgram)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(photoProgram, "uMvp"), 1, false, mvp, 0)
-        GLES20.glDisableVertexAttribArray(2); GLES20.glDisableVertexAttribArray(3)
+        GLES20.glDisableVertexAttribArray(3)
         val cx = (mesh.minX + mesh.maxX) / 2; val cz = (mesh.minZ + mesh.maxZ) / 2
-        val r = max(max(mesh.maxX - mesh.minX, mesh.maxZ - mesh.minZ) * 1.6f, 25f)
+        val half = max(mesh.maxX - mesh.minX, mesh.maxZ - mesh.minZ) / 2
+        // the ring the pictures stand on, close round the plot; the near ground comes in to just off the house
+        val ringR = half + max(8f, half * 0.7f)
+        val nearR = half + 1.5f
         val s = Math.toRadians(south.toDouble())
-        // north, east, south, west on the plan (y down)
         val dirs = listOf(floatArrayOf(sin(s).toFloat(), -cos(s).toFloat()), floatArrayOf(cos(s).toFloat(), sin(s).toFloat()),
             floatArrayOf(-sin(s).toFloat(), cos(s).toFloat()), floatArrayOf(-cos(s).toFloat(), -sin(s).toFloat()))
-        val gy = mesh.groundY
+        val gy = mesh.groundY + 0.03f
+        val span = 110.0                 // degrees each picture covers: 90 and 10 more each side to blend with the next
+        val cols = 28; val groundRows = 10
+        GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(false)
         for (i in 0 until 4) {
             if (photoTex[i] == 0) continue
-            val d = dirs[i]
-            // a backdrop: shown only behind the house, not on the side the camera looks from
-            if ((eye[0] - cx) * d[0] + (eye[2] - cz) * d[1] > 0f) continue
-            val w = r * 1.6f; val h = w / photoAspect[i].coerceAtLeast(0.3f)
-            val mx = cx + d[0] * r; val mz = cz + d[1] * r
-            // across the view: to the right of someone looking out that way
-            val ax = -d[1]; val az = d[0]
-            val q = floatArrayOf(
-                mx - ax * w / 2, gy, mz - az * w / 2, 0f, 1f,  mx + ax * w / 2, gy, mz + az * w / 2, 1f, 1f,  mx + ax * w / 2, gy + h, mz + az * w / 2, 1f, 0f,
-                mx - ax * w / 2, gy, mz - az * w / 2, 0f, 1f,  mx + ax * w / 2, gy + h, mz + az * w / 2, 1f, 0f,  mx - ax * w / 2, gy + h, mz - az * w / 2, 0f, 0f)
-            val fb = ByteBuffer.allocateDirect(q.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(q); position(0) }
+            val d = dirs[i]; val ax = -d[1]; val az = d[0]
+            val hasLeft = photoTex[(i + 3) % 4] != 0; val hasRight = photoTex[(i + 1) % 4] != 0
+            val arc = (ringR * Math.toRadians(span)).toFloat()
+            // a photo taken standing has its horizon a little under the middle: above it stands, below it lies down
+            val hz = 0.6f
+            val upH = arc / photoAspect[i].coerceAtLeast(0.3f) * hz
+            val q = ArrayList<Float>(cols * (groundRows + 1) * 36)
+            fun col(k: Int): FloatArray {
+                val al = Math.toRadians(-span / 2 + span * k / cols)
+                val dx = (d[0] * cos(al) + ax * sin(al)).toFloat(); val dz = (d[1] * cos(al) + az * sin(al)).toFloat()
+                val u = k.toFloat() / cols
+                // the seams: fade out where the next picture fades in (none there: the picture goes on to its edge)
+                val deg = Math.toDegrees(al)
+                val edge = if ((deg < 0 && hasLeft) || (deg > 0 && hasRight)) ((span / 2 - kotlin.math.abs(deg)) / 20.0).coerceIn(0.0, 1.0).toFloat() else 1f
+                return floatArrayOf(dx, dz, u, edge)
+            }
+            fun put(c: FloatArray, r: Float, y: Float, v: Float, a: Float) { q += cx + c[0] * r; q += y; q += cz + c[1] * r; q += c[2]; q += v; q += a * c[3] }
+            for (k in 0 until cols) {
+                val c0 = col(k); val c1 = col(k + 1)
+                // standing part: hidden where the camera is out past it on that side, so it never blocks the view
+                val mx = (c0[0] + c1[0]) / 2; val mz = (c0[1] + c1[1]) / 2
+                val ex = eye[0] - cx; val ez = eye[2] - cz
+                val outside = ex * ex + ez * ez > ringR * ringR * 0.9f
+                val stand = !(outside && ex * mx + ez * mz > 0f)
+                if (stand) {
+                    put(c0, ringR, gy + upH, 0f, 1f); put(c1, ringR, gy + upH, 0f, 1f); put(c1, ringR, gy, hz, 1f)
+                    put(c0, ringR, gy + upH, 0f, 1f); put(c1, ringR, gy, hz, 1f); put(c0, ringR, gy, hz, 1f)
+                }
+                // lying part: from the ring in to near the house, fading to nothing at the house
+                for (j in 0 until groundRows) {
+                    val f0 = j.toFloat() / groundRows; val f1 = (j + 1).toFloat() / groundRows
+                    val r0 = ringR - (ringR - nearR) * f0; val r1 = ringR - (ringR - nearR) * f1
+                    val v0 = hz + (1 - hz) * f0; val v1 = hz + (1 - hz) * f1
+                    fun fade(f: Float) = ((1f - f) / 0.6f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+                    put(c0, r0, gy, v0, fade(f0)); put(c1, r0, gy, v0, fade(f0)); put(c1, r1, gy, v1, fade(f1))
+                    put(c0, r0, gy, v0, fade(f0)); put(c1, r1, gy, v1, fade(f1)); put(c0, r1, gy, v1, fade(f1))
+                }
+            }
+            val arr = q.toFloatArray()
+            val fb = ByteBuffer.allocateDirect(arr.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(arr); position(0) }
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, photoTex[i])
             GLES20.glUniform1i(GLES20.glGetUniformLocation(photoProgram, "uTex"), 1)
-            fb.position(0); GLES20.glEnableVertexAttribArray(0); GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 20, fb)
-            fb.position(3); GLES20.glEnableVertexAttribArray(1); GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 20, fb)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+            fb.position(0); GLES20.glEnableVertexAttribArray(0); GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 24, fb)
+            fb.position(3); GLES20.glEnableVertexAttribArray(1); GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 24, fb)
+            fb.position(5); GLES20.glEnableVertexAttribArray(2); GLES20.glVertexAttribPointer(2, 1, GLES20.GL_FLOAT, false, 24, fb)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, arr.size / 6)
         }
+        GLES20.glDepthMask(true); GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDisableVertexAttribArray(2)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
@@ -707,11 +749,11 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
 
     private companion object {
         const val PHOTO_VS = """
-            uniform mat4 uMvp; attribute vec3 aPos; attribute vec2 aUv; varying vec2 vUv;
-            void main() { gl_Position = uMvp * vec4(aPos, 1.0); vUv = aUv; }"""
+            uniform mat4 uMvp; attribute vec3 aPos; attribute vec2 aUv; attribute float aA; varying vec2 vUv; varying float vA;
+            void main() { gl_Position = uMvp * vec4(aPos, 1.0); vUv = aUv; vA = aA; }"""
         const val PHOTO_FS = """
-            precision mediump float; uniform sampler2D uTex; varying vec2 vUv;
-            void main() { gl_FragColor = texture2D(uTex, vUv); }"""
+            precision mediump float; uniform sampler2D uTex; varying vec2 vUv; varying float vA;
+            void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, vA); }"""
         const val SHADOW_SIZE = 2048
         const val MAX_LAMPS = 12
 
