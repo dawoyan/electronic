@@ -371,8 +371,27 @@ class Mesh(
                 kind = KIND_COVER; room = -1
                 for (rf in plan.roofs) for (face in Roofs.faces(rf, Roofs.baseOf(plan, rf))) {
                     val pts = face.pts
-                    val col = if (face.gable) 0xE4DED3 else 0xA0463A
+                    val col = if (face.gable) 0xE4DED3 else rf.shownColor
                     for (k in 1 until pts.size - 1) tri3(pts[0], pts[k], pts[k + 1], col)
+                    // the covering's ribs: a ridge every so often down the slope (and the steps of metal tile across it)
+                    if (!face.gable) {
+                        val lit = Facings.shade(col, 1.25); val dark = Facings.shade(col, 0.7)
+                        fun rib(a: RP, b: RP, half: Double, rise: Double) {
+                            val dd = (b.p - a.p).norm(); val sd = dd.left() * half
+                            val la = RP(a.p + sd, a.h + 3); val lb = RP(b.p + sd, b.h + 3); val ra = RP(a.p - sd, a.h + 3); val rb = RP(b.p - sd, b.h + 3)
+                            val ta = RP(a.p, a.h + rise); val tb = RP(b.p, b.h + rise)
+                            tri3(la, lb, tb, lit); tri3(la, tb, ta, lit); tri3(ra, tb, rb, dark); tri3(ra, ta, tb, dark)
+                        }
+                        when (rf.cover) {
+                            RoofCover.PROFILE_SHEET -> for ((a, b) in Roofs.ribs(face, 200.0)) rib(a, b, 25.0, 22.0)
+                            RoofCover.METAL_TILE -> {
+                                for ((a, b) in Roofs.ribs(face, 185.0)) rib(a, b, 40.0, 14.0)
+                                for ((a, b) in Roofs.ribs(face, 350.0, across = true)) rib(a, b, 20.0, 18.0)
+                            }
+                            RoofCover.TILES -> for ((a, b) in Roofs.ribs(face, 300.0, across = true)) rib(a, b, 25.0, 25.0)
+                            RoofCover.SOFT_TILE, RoofCover.SLATE -> for ((a, b) in Roofs.ribs(face, 330.0, across = true)) rib(a, b, 8.0, 6.0)
+                        }
+                    }
                     // the underside, a little lower: a light ceiling seen from inside an attic, not the tiles
                     if (!face.gable) { val u = pts.map { RP(it.p, it.h - 25) }; for (k in 1 until u.size - 1) tri3(u[0], u[k], u[k + 1], 0xEDE6DA, down = true) }
                 }

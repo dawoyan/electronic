@@ -431,4 +431,21 @@
     <string name="side_left">L side</string>
     <string name="side_right">R side</string>
     <string name="side_both">Both sides</string>
+    <string name="y_poplar">Poplar</string>
+    <string name="y_cypress">Cypress / thuja</string>
+    <string name="y_pole">Power pole</string>
+    <string name="y_rock">Rock</string>
+    <string name="f_ac_out">Air conditioner (outdoor)</string>
+    <string name="f_ac_in">Air conditioner (indoor)</string>
+    <string name="f_chimney">Chimney</string>
+    <string name="rc_tiles">Clay tiles</string>
+    <string name="rc_profile">Profiled sheet</string>
+    <string name="rc_metal_tile">Metal tile</string>
+    <string name="rc_soft">Soft tile</string>
+    <string name="rc_slate">Slate</string>
+    <string name="posts_own">Stone posts</string>
+    <string name="posts_concrete">Concrete posts</string>
+    <string name="posts_none">No posts</string>
+    <string name="post_step_cm">Posts every, cm</string>
+    <string name="above_floor_cm">Above the floor, cm</string>
 </resources>

@@ -29,14 +29,19 @@ object Fences {
             val len0 = (b0 - a0).len
             if (len0 < 10) { start += len0; continue }
             val d = (b0 - a0).norm()
-            val posts = maxOf(1, Math.ceil(len0 / POST_STEP).toInt())
+            val masonry = f.kind == FenceKind.STONE || f.kind == FenceKind.BRICK
+            val posts = maxOf(1, Math.ceil(len0 / (if (masonry) f.postStep.coerceIn(800, 10000).toDouble() else POST_STEP)).toInt())
             for (i in 0..posts) {
                 val s = len0 * i / posts
                 if (inGate(start + s)) continue
                 val c = a0 + d * s
                 when (f.kind) {
-                    FenceKind.BRICK -> post(c, 190.0, h + 150, Facings.shade(stone!!.color, 0.85))
-                    FenceKind.STONE -> if (i == 0 || i == posts || f.height >= 1200) post(c, half + 70, h + 120, Facings.shade(stone!!.color, 0.9))
+                    FenceKind.BRICK, FenceKind.STONE -> when (f.posts) {
+                        FencePosts.NONE -> {}
+                        // cast concrete posts flush with the wall, a little wider along it
+                        FencePosts.CONCRETE -> bar(c - d * 110.0, c + d * 110.0, half + 8, 0.0, h + 80, CONCRETE)
+                        FencePosts.OWN -> post(c, (if (f.kind == FenceKind.BRICK) 125.0 else half) + 65, h + 120, Facings.shade(stone!!.color, 0.88))
+                    }
                     FenceKind.HEDGE -> {}
                     FenceKind.METAL, FenceKind.BARS, FenceKind.MESH -> post(c, 40.0, h + 60, 0x3A3D42)
                     else -> post(c, 45.0, h + 50, 0x6E5440)
@@ -55,8 +60,13 @@ object Fences {
             when (f.kind) {
                 FenceKind.BOARD -> bar(a, b, 12.0, 50.0, h, col)
                 FenceKind.METAL -> { bar(a, b, 4.0, 50.0, h, col); bar(a, b, 15.0, h - 40, h, 0x4A4D52) }
-                FenceKind.BRICK -> { bar(a, b, 125.0, 0.0, h, Facings.mortar(stone!!), stone); bar(a, b, 150.0, h, h + 60, Facings.shade(stone.color, 0.85)) }
-                FenceKind.STONE -> { bar(a, b, half, 0.0, h, Facings.mortar(stone!!), stone); bar(a, b, half + 30, h, h + 70, Facings.shade(stone.color, 0.9)) }
+                FenceKind.BRICK, FenceKind.STONE -> {
+                    val hw = if (f.kind == FenceKind.BRICK) 125.0 else half
+                    bar(a, b, hw, 0.0, h, Facings.mortar(stone!!), stone)
+                    // the top: a concrete band with concrete posts, else a course of the stone
+                    if (f.posts == FencePosts.CONCRETE) bar(a, b, hw + 8, h, h + 80, CONCRETE)
+                    else bar(a, b, hw + 25, h, h + 60, Facings.shade(stone.color, 0.88))
+                }
                 FenceKind.HEDGE -> bar(a, b, 300.0, 0.0, h, col)
                 FenceKind.PICKET -> {
                     bar(a, b, 12.0, 300.0, 380.0, 0x6E5440); bar(a, b, 12.0, h - 380, h - 300, 0x6E5440)
@@ -138,6 +148,7 @@ object Fences {
     fun onGround(root: Plan, fi: Int) = fi == SITE || fi <= root.groundFloor
 
     private const val GATE = 0x2E3136
+    private const val CONCRETE = 0xA9A69F
     private const val GATE_SHEET = 0x4B5058
 
     /** Where [f]'s gates cut it: from and to, mm along the fence, each kept on the straight side it is on. */

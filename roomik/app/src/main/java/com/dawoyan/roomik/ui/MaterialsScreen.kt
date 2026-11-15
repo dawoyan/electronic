@@ -68,7 +68,8 @@ fun MaterialsScreen(vm: AppViewModel) {
         val warm = plan.allFloorsList().sumOf { f -> com.dawoyan.roomik.core.Rooms.detect(f).filter { it.info?.warmFloor == true }.sumOf { it.area } }
         if (warm > 0) add(Line(stringResource(R.string.warm_floor), num(warm, 1) + " " + stringResource(R.string.m2)))
         for (f in plan.allFloorsList()) for (rf in f.roofs)
-            add(Line(stringResource(R.string.roof) + " · " + roofName(rf.kind) + " ${rf.pitch}°", num(com.dawoyan.roomik.core.Roofs.area(rf) * 1.1, 1) + " " + stringResource(R.string.m2), stringResource(R.string.roof_note)))
+            add(Line(stringResource(R.string.roof) + " · " + roofName(rf.kind) + " ${rf.pitch}° · " + roofCoverName(rf.cover), num(com.dawoyan.roomik.core.Roofs.area(rf) * 1.1, 1) + " " + stringResource(R.string.m2),
+                stringResource(R.string.roof_note) + if (rf.cover.sheetW > 0) " · ≈ " + kotlin.math.ceil(com.dawoyan.roomik.core.Roofs.area(rf) * 1.1 / (rf.cover.sheetW * rf.cover.sheetL / 1e6)).toInt() + " × " + rf.cover.sheetW / 10 + "×" + rf.cover.sheetL / 10 + " " + stringResource(R.string.cm) else ""))
         for (f in plan.allFloorsList()) for (pf in f.platforms) {
             val rail = if (pf.railing) com.dawoyan.roomik.core.Platforms.openSides(f, pf).sumOf { (a, b) -> (b - a).len } else 0.0
             add(Line(stringResource(R.string.platform) + " ↥ " + cm(pf.height.toDouble()), num(com.dawoyan.roomik.core.Platforms.area(pf), 1) + " " + stringResource(R.string.m2),

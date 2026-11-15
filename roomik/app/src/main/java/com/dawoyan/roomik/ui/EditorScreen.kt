@@ -144,6 +144,10 @@ import com.dawoyan.roomik.core.Platforms
 import com.dawoyan.roomik.core.Fences
 import com.dawoyan.roomik.core.Facing
 import com.dawoyan.roomik.core.Facings
+import com.dawoyan.roomik.core.FencePosts
+import com.dawoyan.roomik.core.shownColor
+import com.dawoyan.roomik.core.ROOF_COLORS
+import com.dawoyan.roomik.core.RoofCover
 import androidx.compose.foundation.border
 import com.dawoyan.roomik.core.Gate
 import com.dawoyan.roomik.core.GateKind
@@ -2258,7 +2262,8 @@ fun itemName(id: String): String = stringResource(when (id) {
     "bed" -> R.string.f_bed; "bed1" -> R.string.f_bed1; "sofa" -> R.string.f_sofa; "armchair" -> R.string.f_armchair
     "table" -> R.string.f_table; "chair" -> R.string.f_chair; "desk" -> R.string.f_desk; "wardrobe" -> R.string.f_wardrobe
     "tv" -> R.string.f_tv; "cabinet" -> R.string.f_cabinet; "fridge" -> R.string.f_fridge; "stove" -> R.string.f_stove
-    "sink" -> R.string.f_sink; "washer" -> R.string.f_washer; "bath" -> R.string.f_bath; "stairs" -> R.string.f_stairs; "car" -> R.string.f_car; "fireplace" -> R.string.f_fireplace; "radiator" -> R.string.f_radiator; else -> R.string.f_toilet
+    "sink" -> R.string.f_sink; "washer" -> R.string.f_washer; "bath" -> R.string.f_bath; "stairs" -> R.string.f_stairs; "car" -> R.string.f_car; "fireplace" -> R.string.f_fireplace; "radiator" -> R.string.f_radiator
+    "ac_out" -> R.string.f_ac_out; "ac_in" -> R.string.f_ac_in; "chimney" -> R.string.f_chimney; else -> R.string.f_toilet
 })
 
 @Composable
@@ -2313,6 +2318,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     var facingSideStart by remember { mutableStateOf<Facings.Side?>(null) }
     var facingFence by remember { mutableStateOf(false) }
     var fenceWidth by remember { mutableStateOf(false) }
+    var fenceStep by remember { mutableStateOf(false) }
     val wallsText = stringResource(R.string.n_walls)
     widthFor?.let { ids ->
         val first = plan.walls.firstOrNull { it.id in ids }
@@ -2401,6 +2407,15 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     }
     var editPoint by remember { mutableStateOf(false) }
     var editItem by remember { mutableStateOf(false) }
+    var itemH by remember { mutableStateOf(false) }
+    var itemZ by remember { mutableStateOf(false) }
+    val itemNow = (sel as? Sel.ItemSel)?.let { s -> plan.items.firstOrNull { it.id == s.id } }
+    if (itemH && itemNow != null) TextDialog(itemName(itemNow.kind), stringResource(R.string.height_cm), cm(itemNow.h.toDouble()), numeric = true, onDismiss = { itemH = false }) { t ->
+        itemH = false; t.replace(',', '.').toDoubleOrNull()?.let { vm.commit(PlanOps.updateItem(plan, itemNow.copy(h = (it * 10).roundToInt().coerceIn(10, 30000)))) }
+    }
+    if (itemZ && itemNow != null) TextDialog(itemName(itemNow.kind), stringResource(R.string.above_floor_cm), cm(itemNow.z.toDouble()), numeric = true, onDismiss = { itemZ = false }) { t ->
+        itemZ = false; t.replace(',', '.').toDoubleOrNull()?.let { vm.commit(PlanOps.updateItem(plan, itemNow.copy(z = (it * 10).roundToInt().coerceIn(-5000, 30000)))) }
+    }
     val stair = (sel as? Sel.StairSel)?.let { s -> plan.stairs.firstOrNull { it.id == s.id } }
     val pipe = (sel as? Sel.PipeSel)?.let { s -> plan.pipes.firstOrNull { it.id == s.id } }
     val roof = (sel as? Sel.RoofSel)?.let { s -> plan.roofs.firstOrNull { it.id == s.id } }
@@ -2431,6 +2446,10 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     var editPlatform by remember { mutableStateOf(false) }
     var editPlatformSize by remember { mutableStateOf(false) }
     var editRoof by remember { mutableStateOf(false) }
+    var roofColor by remember { mutableStateOf(false) }
+    if (roofColor && roof != null) ColorDialog(stringResource(R.string.colour), roof.shownColor, ROOF_COLORS, onDismiss = { roofColor = false }) { c ->
+        roofColor = false; vm.commit(PlanOps.updateRoof(plan, roof.copy(color = c.takeIf { it != roof.cover.color })))
+    }
     var editRoofBase by remember { mutableStateOf(false) }
     var editFenceH by remember { mutableStateOf(false) }
     var editGateW by remember { mutableStateOf(false) }
@@ -2579,7 +2598,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                             // a yard construction: its settings first, then a tap on the plan puts it there
                             for (k in YardKind.entries) FilterChip(ed.yardKind == k, onClick = { if (ed.yardKind == k) { ed.yardKind = null; ed.yardSpec = null } else ed.yardSetup = k },
                                 label = { Text(yardIcon(k) + " " + yardName(k)) })
-                            for (id in Catalog.outdoor) FilterChip(ed.itemKind == id, onClick = { ed.itemKind = if (ed.itemKind == id) null else id; ed.yardKind = null }, label = { Text("🚗 " + itemName(id)) })
+                            for (id in Catalog.outdoor) FilterChip(ed.itemKind == id, onClick = { ed.itemKind = if (ed.itemKind == id) null else id; ed.yardKind = null }, label = { Text((if (id == "car") "🚗 " else "❄ ") + itemName(id)) })
                         } else {
                             // the room's usual things in groups, each a short list
                             for (g in Catalog.Group.entries) {
@@ -2946,6 +2965,10 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         // sizes first: base height and pitch, then the shape
                         AssistChip(onClick = { editRoofBase = true }, label = { Text(stringResource(R.string.roof_base_chip, cm(Roofs.baseOf(plan, roof).toDouble())) + if (roof.base == null) " (auto)" else "") })
                         AssistChip(onClick = { editRoof = true }, label = { Text("${roof.pitch}°") })
+                        // what covers it, and its colour
+                        ChipMenu(roofCoverName(roof.cover) + " ▾", RoofCover.entries.map { roofCoverName(it) }) { k -> vm.commit(PlanOps.updateRoof(plan, roof.copy(cover = RoofCover.entries[k]))) }
+                        AssistChip(onClick = { roofColor = true }, label = { Text(stringResource(R.string.colour)) },
+                            leadingIcon = { Box(Modifier.size(16.dp).background(Color(0xFF000000 or roof.shownColor.toLong()), RoundedCornerShape(3.dp))) })
                         for (k in RoofKind.entries) FilterChip(roof.kind == k, onClick = { vm.commit(PlanOps.updateRoof(plan, roof.copy(kind = k))) }, label = { Text(roofName(k)) })
                         FilterChip(roof.attic, onClick = { vm.commit(PlanOps.updateRoof(plan, roof.copy(attic = !roof.attic))) }, label = { Text(stringResource(R.string.attic)) })
                     }
@@ -2987,10 +3010,18 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     Fences.facingOf(fence)?.let { f ->
                         Spacer(Modifier.width(4.dp)); FacingChip(f) { facingFence = true }
                         if (fence.kind == FenceKind.STONE) AssistChip(onClick = { fenceWidth = true }, label = { Text("↔ " + cm(fence.thickness.toDouble())) }, modifier = Modifier.padding(start = 4.dp))
+                        val postNames = listOf(stringResource(R.string.posts_own), stringResource(R.string.posts_concrete), stringResource(R.string.posts_none))
+                        ChipMenu(postNames[fence.posts.ordinal] + " ▾", postNames, Modifier.padding(start = 4.dp)) { k -> vm.commit(PlanOps.updateFence(plan, fence.copy(posts = FencePosts.entries[k]))) }
+                        if (fence.posts != FencePosts.NONE) AssistChip(onClick = { fenceStep = true }, label = { Text("⇹ " + cm(fence.postStep.toDouble())) }, modifier = Modifier.padding(start = 4.dp))
                     }
                     if (facingFence) FacingDialog(Fences.facingOf(fence), allowNone = false, onDismiss = { facingFence = false }) { _, f ->
                         facingFence = false
                         vm.commit(PlanOps.updateFence(plan, fence.copy(facing = f)))
+                    }
+                    if (fenceStep) TextDialog(stringResource(R.string.fence), stringResource(R.string.post_step_cm), cm(fence.postStep.toDouble()), numeric = true,
+                        onDismiss = { fenceStep = false }) { t ->
+                        fenceStep = false
+                        t.replace(',', '.').toDoubleOrNull()?.let { v -> vm.commit(PlanOps.updateFence(plan, fence.copy(postStep = (v * 10).roundToInt().coerceIn(800, 10000)))) }
                     }
                     if (fenceWidth) TextDialog(stringResource(R.string.fence), stringResource(R.string.wall_width_cm), cm(fence.thickness.toDouble()), numeric = true,
                         onDismiss = { fenceWidth = false }) { t ->
@@ -3083,6 +3114,10 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                 item != null -> {
                     Text(itemName(item.kind), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     AssistChip(onClick = { editItem = true }, label = { Text(cm(item.w.toDouble()) + " × " + cm(item.d.toDouble())) })
+                    PropsRow(Modifier.padding(start = 4.dp)) {
+                        AssistChip(onClick = { itemH = true }, label = { Text("↕ " + cm(item.h.toDouble())) })
+                        AssistChip(onClick = { itemZ = true }, label = { Text("↥ " + cm(item.z.toDouble())) })
+                    }
                     // to shape it in Idea 3D; sent back, it comes in its place as a 3D model
                     val itemTitle = itemName(item.kind)
                     AssistChip(onClick = { sendToIdea3d(context, Models.ofItem(item), itemTitle + " #rk${vm.floor}i${item.id}") },
@@ -3926,12 +3961,14 @@ private fun ModelViewsDialog(m: com.dawoyan.roomik.core.Model3D, onDismiss: () -
     )
 }
 
-fun yardIcon(k: YardKind) = when (k) { YardKind.CANOPY -> "⛺"; YardKind.GAZEBO -> "🛖"; YardKind.ARCH -> "⌒"; YardKind.SWING -> "🎠"; YardKind.BBQ -> "🔥"; YardKind.TREE -> "🌳" }
+fun yardIcon(k: YardKind) = when (k) { YardKind.CANOPY -> "⛺"; YardKind.GAZEBO -> "🛖"; YardKind.ARCH -> "⌒"; YardKind.SWING -> "🎠"; YardKind.BBQ -> "🔥"; YardKind.TREE -> "🌳"
+    YardKind.POPLAR -> "🌲"; YardKind.CYPRESS -> "🌲"; YardKind.POLE -> "⚡"; YardKind.ROCK -> "🪨" }
 
 @Composable
 fun yardName(k: YardKind): String = stringResource(when (k) {
     YardKind.CANOPY -> R.string.y_canopy; YardKind.GAZEBO -> R.string.y_gazebo; YardKind.ARCH -> R.string.y_arch
     YardKind.SWING -> R.string.y_swing; YardKind.BBQ -> R.string.y_bbq; YardKind.TREE -> R.string.y_tree
+    YardKind.POPLAR -> R.string.y_poplar; YardKind.CYPRESS -> R.string.y_cypress; YardKind.POLE -> R.string.y_pole; YardKind.ROCK -> R.string.y_rock
 })
 
 /** A yard construction's sizes and make: for a canopy its roof, trusses and covering too. */
@@ -4088,4 +4125,23 @@ private fun sideBadge(s: com.dawoyan.roomik.core.WallShape, sign: Double, ed: Ed
     val d = (s.b - s.a).norm()
     val f = if (sign > 0) s.wall.left else s.wall.right
     return s.mid + d.left() * (sign * (s.wall.thickness / 2.0 + gapPx / ed.scale)) to f
+}
+
+@Composable
+fun roofCoverName(c: RoofCover): String = stringResource(when (c) {
+    RoofCover.TILES -> R.string.rc_tiles; RoofCover.PROFILE_SHEET -> R.string.rc_profile; RoofCover.METAL_TILE -> R.string.rc_metal_tile
+    RoofCover.SOFT_TILE -> R.string.rc_soft; RoofCover.SLATE -> R.string.rc_slate
+})
+
+/** Pick one of [colors]. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ColorDialog(title: String, current: Int, colors: List<Int>, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (c in colors) Box(Modifier.size(44.dp).background(Color(0xFF000000 or c.toLong()), RoundedCornerShape(8.dp))
+                .border(if (c == current) 3.dp else 1.dp, if (c == current) MaterialTheme.colorScheme.primary else Color(0x44000000), RoundedCornerShape(8.dp))
+                .clickable { onPick(c) })
+        }
+    }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }

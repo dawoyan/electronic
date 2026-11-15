@@ -150,4 +150,49 @@ object Roofs {
     }
 
     fun covers(r: Roof, p: P): Boolean = p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2
+
+    /**
+     * Lines on roof face [f] for its covering: the ribs of a profiled sheet or metal tile running down the slope
+     * ([spacing] mm apart), each a pair of points (top, bottom) on the face; and, for metal tile, the steps across it.
+     * Empty for a flat face.
+     */
+    fun ribs(f: RoofFace, spacing: Double, across: Boolean = false): List<Pair<RP, RP>> {
+        val pts = f.pts
+        if (pts.size < 3) return emptyList()
+        // the plane h = a x + b y + c through three corners
+        val p0 = pts[0]; val p1 = pts[1]; val p2 = pts.first { k -> val cr = (p1.p - p0.p).let { e1 -> val e2 = k.p - p0.p; e1.x * e2.y - e1.y * e2.x }; kotlin.math.abs(cr) > 1 }
+        val m = arrayOf(doubleArrayOf(p0.p.x, p0.p.y, 1.0), doubleArrayOf(p1.p.x, p1.p.y, 1.0), doubleArrayOf(p2.p.x, p2.p.y, 1.0))
+        fun det(q: Array<DoubleArray>) = q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) - q[0][1] * (q[1][0] * q[2][2] - q[1][2] * q[2][0]) + q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0])
+        val dm = det(m); if (kotlin.math.abs(dm) < 1e-6) return emptyList()
+        val hs = doubleArrayOf(p0.h, p1.h, p2.h)
+        fun col(k: Int) = Array(3) { i -> DoubleArray(3) { j -> if (j == k) hs[i] else m[i][j] } }
+        val a = det(col(0)) / dm; val b = det(col(1)) / dm; val c = det(col(2)) / dm
+        val g = P(a, b); if (g.len < 1e-4) return emptyList()
+        val down = g.norm() * -1.0; val side = down.left()
+        val dir = if (across) side else down; val step = if (across) down else side
+        fun hAt(q: P) = a * q.x + b * q.y + c
+        val poly = pts.map { it.p }
+        val ss = poly.map { dot(it, step) }; val o = poly[0]
+        val out = ArrayList<Pair<RP, RP>>()
+        var sv = ss.min() + spacing / 2
+        while (sv < ss.max()) {
+            // the line {q : q·step = sv} cut by the face's outline
+            val base = o + step * (sv - dot(o, step))
+            val ts = ArrayList<Double>()
+            for (i in poly.indices) {
+                val e0 = poly[i]; val e1 = poly[(i + 1) % poly.size]
+                val d0 = dot(e0, step) - sv; val d1 = dot(e1, step) - sv
+                if ((d0 < 0) != (d1 < 0)) { val q = e0 + (e1 - e0) * (d0 / (d0 - d1)); ts += dot(q - base, dir) }
+            }
+            ts.sort()
+            var k = 0
+            while (k + 1 < ts.size) {
+                val qa = base + dir * (ts[k] + 30); val qb = base + dir * (ts[k + 1] - 30)
+                if (ts[k + 1] - ts[k] > 100) out += RP(qa, hAt(qa)) to RP(qb, hAt(qb))
+                k += 2
+            }
+            sv += spacing
+        }
+        return out
+    }
 }

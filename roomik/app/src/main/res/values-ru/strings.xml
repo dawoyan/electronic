@@ -431,4 +431,21 @@
     <string name="side_left">Сторона L</string>
     <string name="side_right">Сторона R</string>
     <string name="side_both">Обе стороны</string>
+    <string name="y_poplar">Тополь</string>
+    <string name="y_cypress">Кипарис / туя</string>
+    <string name="y_pole">Столб ЛЭП</string>
+    <string name="y_rock">Камень</string>
+    <string name="f_ac_out">Кондиционер (наружный)</string>
+    <string name="f_ac_in">Кондиционер (внутренний)</string>
+    <string name="f_chimney">Дымоход</string>
+    <string name="rc_tiles">Черепица</string>
+    <string name="rc_profile">Профлист</string>
+    <string name="rc_metal_tile">Металлочерепица</string>
+    <string name="rc_soft">Мягкая кровля</string>
+    <string name="rc_slate">Шифер</string>
+    <string name="posts_own">Каменные столбы</string>
+    <string name="posts_concrete">Бетонные столбы</string>
+    <string name="posts_none">Без столбов</string>
+    <string name="post_step_cm">Шаг столбов, см</string>
+    <string name="above_floor_cm">Над полом, см</string>
 </resources>

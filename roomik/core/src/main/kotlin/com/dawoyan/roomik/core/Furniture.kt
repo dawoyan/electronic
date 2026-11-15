@@ -135,8 +135,30 @@ object Furniture {
                 b(150.0, 450.0, -10.0, 0.0, 600.0, 720.0, 0xF4F1D0); b(w - 450, w - 150, -10.0, 0.0, 600.0, 720.0, 0xF4F1D0) // headlights
                 b(150.0, 400.0, d, d + 10, 620.0, 720.0, 0xC0392B); b(w - 400, w - 150, d, d + 10, 620.0, 720.0, 0xC0392B)  // rear lights
             }
+            "ac_out" -> {
+                // the outdoor unit: a white case, the fan's grille in front, feet on a bracket
+                b(0.0, w, 0.0, d, 0.0, h, base)
+                b(w * 0.08, w * 0.62, -10.0, 0.0, h * 0.1, h * 0.9, 0x3C3F44)
+                var zz = h * 0.14
+                while (zz < h * 0.88) { b(w * 0.08, w * 0.62, -16.0, -10.0, zz, zz + 12, 0xCFD2D4); zz += h * 0.09 }
+                b(w * 0.7, w * 0.95, -6.0, 0.0, h * 0.1, h * 0.35, 0xBFC3C6)        // the pipes' cover
+                b(40.0, 80.0, 0.0, d + 120, -60.0, 0.0, METAL); b(w - 80, w - 40, 0.0, d + 120, -60.0, 0.0, METAL) // bracket to the wall
+            }
+            "ac_in" -> {
+                b(0.0, w, 0.0, d, 0.0, h, base)
+                b(30.0, w - 30, -6.0, 0.0, 30.0, 70.0, 0x9AA0A6)                  // the louvre
+            }
+            "chimney" -> {
+                // a stone stack with a wider cap slab and a small roof over the flue
+                val cap = 70.0
+                b(0.0, w, 0.0, d, 0.0, h - cap, base)
+                b(-50.0, w + 50, -50.0, d + 50, h - cap, h, 0x8C8C88)
+                b(w * 0.3, w * 0.7, d * 0.3, d * 0.7, h, h + 220, BLACK)
+                b(w * 0.15, w * 0.85, d * 0.15, d * 0.85, h + 220, h + 260, 0x8C8C88)
+            }
             else -> b(0.0, w, 0.0, d, 0.0, h, base)
         }
+        if (i.z != 0) return out.map { FPart(it.corners, it.z0 + i.z, it.z1 + i.z, it.color, it.clad) }
         return out
     }
 }

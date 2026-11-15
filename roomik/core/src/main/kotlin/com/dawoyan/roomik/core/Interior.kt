@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Furniture the user can place: default size in mm and colour (0xRRGGBB). Names are in the app's resources. */
-class CatalogItem(val id: String, val w: Int, val d: Int, val h: Int, val color: Int)
+class CatalogItem(val id: String, val w: Int, val d: Int, val h: Int, val color: Int, val z: Int = 0)
 
 /** The furniture id stairs had in 0.5.0; such items become [Stair]s when a plan is opened. */
 const val STAIRS = "stairs"
@@ -23,6 +23,8 @@ object Catalog {
         CatalogItem("car", 1800, 4500, 1450, 0x3B6EA5),
         CatalogItem("fireplace", 1300, 550, 1100, 0xA0523D),
         CatalogItem("radiator", 800, 100, 600, 0xECEFF1),
+        CatalogItem("ac_out", 850, 320, 600, 0xE8E8E6, z = 1800), CatalogItem("ac_in", 900, 250, 300, 0xF4F4F2, z = 2200),
+        CatalogItem("chimney", 600, 600, 4500, 0x6E4A3A),
     )
     fun of(id: String): CatalogItem = all.firstOrNull { it.id == id } ?: all[0]
 
@@ -31,11 +33,11 @@ object Catalog {
         FURNITURE(listOf("sofa", "armchair", "bed", "bed1", "table", "chair", "desk", "wardrobe", "tv", "cabinet")),
         KITCHEN(listOf("cabinet", "sink", "stove", "fridge", "washer", "table", "chair")),
         BATHROOM(listOf("bath", "toilet", "sink", "washer", "cabinet")),
-        HEATING(listOf("radiator", "fireplace")),
+        HEATING(listOf("radiator", "fireplace", "chimney", "ac_in", "ac_out")),
     }
 
     /** What stands outside: shown with the yard constructions. */
-    val outdoor = listOf("car")
+    val outdoor = listOf("car", "ac_out")
 
     /** What usually stands in a room of [type], first; the rest after. */
     fun forRoom(type: com.dawoyan.elektronik.core.RoomType?): List<CatalogItem> {

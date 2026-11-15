@@ -431,4 +431,21 @@
     <string name="side_left">L կողմ</string>
     <string name="side_right">R կողմ</string>
     <string name="side_both">Երկու կողմից</string>
+    <string name="y_poplar">Բարդի</string>
+    <string name="y_cypress">Նոճի / թույա</string>
+    <string name="y_pole">Էլեկտրասյուն</string>
+    <string name="y_rock">Քար</string>
+    <string name="f_ac_out">Օդորակիչ (արտաքին)</string>
+    <string name="f_ac_in">Օդորակիչ (ներքին)</string>
+    <string name="f_chimney">Ծխնելույզ</string>
+    <string name="rc_tiles">Կղմինդր</string>
+    <string name="rc_profile">Պրոֆնաթիթեղ</string>
+    <string name="rc_metal_tile">Մետաղական կղմինդր</string>
+    <string name="rc_soft">Փափուկ ծածկ</string>
+    <string name="rc_slate">Շիֆեր</string>
+    <string name="posts_own">Քարե սյուներ</string>
+    <string name="posts_concrete">Բետոնե սյուներ</string>
+    <string name="posts_none">Առանց սյուների</string>
+    <string name="post_step_cm">Սյուների քայլ, սմ</string>
+    <string name="above_floor_cm">Հատակից վեր, սմ</string>
 </resources>

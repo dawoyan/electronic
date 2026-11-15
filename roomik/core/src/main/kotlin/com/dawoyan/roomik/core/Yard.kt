@@ -11,7 +11,12 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Things built in the yard, made from a few sizes: canopies (навесы) most of all, and a gazebo, arch, swing, grill, tree. */
-enum class YardKind { CANOPY, GAZEBO, ARCH, SWING, BBQ, TREE }
+enum class YardKind { CANOPY, GAZEBO, ARCH, SWING, BBQ, TREE,
+    /** A tall narrow poplar; a cypress or thuja (a slim cone); a power pole with its cross-arm; a rock or boulder. */
+    POPLAR, CYPRESS, POLE, ROCK }
+
+/** Things that grow or lie there, not built: nothing to buy for them. */
+val YardKind.natural: Boolean get() = this == YardKind.TREE || this == YardKind.POPLAR || this == YardKind.CYPRESS || this == YardKind.ROCK
 
 /** A canopy's roof: one slope, two slopes (gable), or a curved vault. */
 enum class RoofShape { SLOPE, GABLE, ARCH }
@@ -100,6 +105,7 @@ object Yard {
         fun t(en: String, r: String) = if (ru) r else en
         val m = t("m", "м"); val pcs = t("pcs", "шт"); val m2 = t("m²", "м²")
         val out = ArrayList<Line>()
+        if (s.kind.natural) return out
         for (p in build(s, ru)) {
             if (p.length > 0) out += Line(p.name + (if (p.profile.isNotEmpty()) " " + p.profile else ""), Math.round(p.length / 100.0) / 10.0, m, t("${p.count} pcs", "${p.count} шт"))
             if (p.area > 0) {
@@ -118,6 +124,71 @@ object Yard {
         YardKind.SWING -> swing(s, ru)
         YardKind.BBQ -> bbq(s, ru)
         YardKind.TREE -> tree(s, ru)
+        YardKind.POPLAR -> poplar(s, ru)
+        YardKind.CYPRESS -> cypress(s, ru)
+        YardKind.POLE -> pole(s, ru)
+        YardKind.ROCK -> rock(s, ru)
+    }
+
+    /**
+     * A round shape about [c]: rings from the top down, each ring's radius [r] at 0..1 from the top (and its height
+     * [z] there), every point pushed in or out by up to [jitter] of the radius ([seed] keeps it the same each time).
+     */
+    private fun blob(part: Part, c: V, rings: Int, segs: Int, r: (Double) -> Double, z: (Double) -> Double, jitter: Double = 0.0, seed: Long = 1) {
+        val rnd = java.util.Random(seed)
+        val pts = (0..rings).map { i -> val t = i.toDouble() / rings
+            (0 until segs).map { j -> val b = 2 * PI * j / segs; val k = 1 + (rnd.nextDouble() - 0.5) * 2 * jitter
+                V(c.x + cos(b) * r(t) * k, c.y + sin(b) * r(t) * k, z(t)) } }
+        for (i in 0 until rings) for (j in 0 until segs) {
+            val a = pts[i][j]; val b = pts[i][(j + 1) % segs]; val p = pts[i + 1][j]; val q = pts[i + 1][(j + 1) % segs]
+            val mid = V(c.x, c.y, (a.z + p.z) / 2)
+            part.tri(a, b, q, mid); part.tri(a, q, p, mid)
+        }
+    }
+
+    private fun poplar(s: YardSpec, ru: Boolean): List<Part> {
+        val h = s.h.coerceIn(3000, 30000).toDouble(); val r = (s.w.coerceAtLeast(600) / 2).toDouble()
+        val trunk = Part(t(ru, "Trunk", "Ствол"), 0x7A6A55)
+        val crown = Part(t(ru, "Crown", "Крона"), 0x5E7F3C)
+        trunk.bar(V(0.0, 0.0, 0.0), V(0.0, 0.0, h * 0.3), h * 0.02 + 100, h * 0.02 + 100)
+        // a narrow spindle from a fifth of the height up to the top
+        blob(crown, V(0.0, 0.0, 0.0), 10, 9, { t -> r * sin(PI * t).coerceAtLeast(0.0).let { Math.pow(it, 0.8) } }, { t -> h - (h * 0.8) * t }, 0.12, s.w.toLong() + s.h)
+        return listOf(trunk, crown)
+    }
+
+    private fun cypress(s: YardSpec, ru: Boolean): List<Part> {
+        val h = s.h.coerceIn(800, 25000).toDouble(); val r = (s.w.coerceAtLeast(300) / 2).toDouble()
+        val trunk = Part(t(ru, "Trunk", "Ствол"), 0x6B4A2E)
+        val crown = Part(t(ru, "Crown", "Крона"), 0x2F5A32)
+        trunk.bar(V(0.0, 0.0, 0.0), V(0.0, 0.0, h * 0.12), 120.0, 120.0)
+        // a slim cone, round at the bottom, coming to a point on top
+        blob(crown, V(0.0, 0.0, 0.0), 9, 10, { t -> r * (if (t > 0.85) (1 - t) / 0.15 else Math.pow(t / 0.85, 0.75)) }, { t -> h - (h * 0.92) * t }, 0.08, s.w.toLong() * 3 + s.h)
+        return listOf(trunk, crown)
+    }
+
+    private fun pole(s: YardSpec, ru: Boolean): List<Part> {
+        val h = s.h.coerceIn(3000, 20000).toDouble()
+        val pole = Part(t(ru, "Pole", "Опора"), 0xB5B1A8, "")
+        val arm = Part(t(ru, "Cross-arm", "Траверса"), STEEL)
+        val ins = Part(t(ru, "Insulators", "Изоляторы"), 0xDCE3E8)
+        // a tapering concrete pole: 3 sections, thinner going up
+        val b0 = s.post.coerceIn(150, 500).toDouble()
+        for (k in 0 until 3) pole.bar(V(0.0, 0.0, h * k / 3), V(0.0, 0.0, h * (k + 1) / 3), b0 * (1 - k * 0.18), b0 * (1 - k * 0.18))
+        val aw = s.w.coerceIn(600, 3000).toDouble()
+        arm.bar(V(-aw / 2, 0.0, h - 400), V(aw / 2, 0.0, h - 400), 80.0, 80.0)
+        for (x in listOf(-aw / 2 + 80, 0.0, aw / 2 - 80)) ins.bar(V(x, 0.0, h - 360), V(x, 0.0, h - 160), 70.0, 70.0)
+        // a street lamp on an arm towards the front
+        arm.bar(V(0.0, 0.0, h - 1300), V(0.0, -900.0, h - 1100), 50.0, 50.0)
+        ins.bar(V(0.0, -900.0, h - 1160), V(0.0, -1150.0, h - 1160), 160.0, 90.0)
+        return listOf(pole, arm, ins)
+    }
+
+    private fun rock(s: YardSpec, ru: Boolean): List<Part> {
+        val rx = (s.w.coerceAtLeast(150) / 2).toDouble(); val h = s.h.coerceAtLeast(100).toDouble()
+        val stone = Part(t(ru, "Rock", "Камень"), 0x5E5F62)
+        // a lumpy boulder sitting a little into the ground
+        blob(stone, V(0.0, 0.0, 0.0), 6, 9, { t -> rx * Math.pow(sin(PI * t), 0.55) }, { t -> h - h * 1.1 * t }, 0.22, s.w.toLong() * 7 + s.d)
+        return listOf(stone)
     }
 
     private fun t(ru: Boolean, en: String, r: String) = if (ru) r else en
@@ -330,5 +401,9 @@ object Yard {
         YardKind.SWING -> YardSpec(kind, 2000, 1500, 2200)
         YardKind.BBQ -> YardSpec(kind, 1500, 700, 2200)
         YardKind.TREE -> YardSpec(kind, 3000, 3000, 5000)
+        YardKind.POPLAR -> YardSpec(kind, 1600, 1600, 14000)
+        YardKind.CYPRESS -> YardSpec(kind, 900, 900, 2500)
+        YardKind.POLE -> YardSpec(kind, 1500, 300, 9000, post = 250)
+        YardKind.ROCK -> YardSpec(kind, 1600, 1100, 900)
     }
 }

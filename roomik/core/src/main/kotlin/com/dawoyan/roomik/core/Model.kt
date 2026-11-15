@@ -179,7 +179,22 @@ data class Roof(
     val flip: Boolean = false, val overhang: Int = 400, val attic: Boolean = false,
     /** Height of the roof's base (where the slopes meet the wall lines) above the floor, mm; null: the highest wall under it. */
     val base: Int? = null,
+    /** What it is covered with, and its colour (null: the covering's usual one). */
+    val cover: RoofCover = RoofCover.TILES,
+    val color: Int? = null,
 )
+
+/** Roof coverings: clay tiles, profiled (corrugated) sheet, metal tile, soft (bitumen) tile, slate. */
+@Serializable
+enum class RoofCover(val color: Int, val sheetW: Int, val sheetL: Int) {
+    TILES(0xA0463A, 0, 0), PROFILE_SHEET(0x3A3D42, 1150, 6000), METAL_TILE(0x6B2E2A, 1180, 3600), SOFT_TILE(0x5A3A30, 1000, 3000), SLATE(0x4E5358, 0, 0),
+}
+
+/** Usual roof colours to pick from. */
+val ROOF_COLORS = listOf(0xA0463A, 0x6B2E2A, 0x3B2F2A, 0x2E3034, 0x3A3D42, 0x7A7E84, 0x3E6B48, 0x34506E, 0xB0805A)
+
+/** A roof's colour as shown. */
+val Roof.shownColor: Int get() = color ?: cover.color
 
 /**
  * A platform: a balcony, terrace, porch deck or mezzanine, a slab whose top is [height] mm above this floor, with a
@@ -212,6 +227,10 @@ enum class FenceKind(val color: Int) {
     STONE(0xA9827A),
 }
 
+/** Posts of a stone or brick fence: of its own stone, cast concrete (with a concrete top), or none (a plain wall). */
+@Serializable
+enum class FencePosts { OWN, CONCRETE, NONE }
+
 /** Gates in a fence: a car gate with two swinging leaves or one sliding leaf, or a small gate for people. */
 enum class GateKind(val width: Int) { SWING(3500), SLIDING(4000), WICKET(1000) }
 
@@ -222,6 +241,8 @@ data class Gate(val at: Int, val width: Int, val kind: GateKind = GateKind.SWING
 /** A fence along [points] (plan mm), [height] mm high, with [gates] in it. */
 @Serializable
 data class Fence(val id: Int, val kind: FenceKind, val points: List<Node>, val height: Int = 1600, val gates: List<Gate> = emptyList(),
+    /** For a stone or brick fence: its posts (of the same stone, concrete, or none) and how far apart, mm. */
+    val posts: FencePosts = FencePosts.OWN, val postStep: Int = 2500,
     /** For a stone or brick fence: the stone it is laid of; null: the kind's own. */
     val facing: Facing? = null,
     /** For a stone or brick fence: how thick its wall is, mm. */
@@ -281,7 +302,9 @@ data class Model3D(
 
 /** A piece of furniture: a box [w] × [d] × [h] mm centred on ([x], [y]), turned by [rot] degrees. [kind] is a [Catalog] id. */
 @Serializable
-data class Item(val id: Int, val kind: String, val x: Int, val y: Int, val w: Int, val d: Int, val h: Int, val rot: Int = 0)
+data class Item(val id: Int, val kind: String, val x: Int, val y: Int, val w: Int, val d: Int, val h: Int, val rot: Int = 0,
+    /** How high above the floor it hangs, mm (an air conditioner on a wall); 0: standing on the floor. */
+    val z: Int = 0)
 
 @Serializable
 data class Plan(
