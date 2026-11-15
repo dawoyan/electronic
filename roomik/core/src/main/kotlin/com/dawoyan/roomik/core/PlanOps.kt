@@ -337,6 +337,11 @@ object PlanOps {
         val id = (plan.openings.maxOfOrNull { it.id } ?: 0) + 1
         // a new one takes the size of the last one of its kind, so a house of equal windows is set once
         val last = plan.openings.lastOrNull { it.kind == kind || (kind == OpeningKind.DOOR && it.kind == OpeningKind.PASSAGE) }
+        if (kind == OpeningKind.GATE) {
+            // a gate: as the last one, else a sliding car gate, cut full height in a fence wall (a lintel in a high one)
+            val g = last?.gate ?: GateKind.SLIDING
+            return plan.copy(openings = plan.openings + Opening(id, kind, q.x.roundToInt(), q.y.roundToInt(), n.x, n.y, last?.width ?: g.width, last?.height ?: 2200, gate = g))
+        }
         val o = if (kind == OpeningKind.DOOR) Opening(id, kind, q.x.roundToInt(), q.y.roundToInt(), n.x, n.y, last?.width ?: 900, last?.height ?: 2050.coerceAtMost(plan.wallHeight - 100))
         else Opening(id, kind, q.x.roundToInt(), q.y.roundToInt(), n.x, n.y, last?.width ?: 1200, last?.height ?: 1400, last?.sill ?: 900)
         return plan.copy(openings = plan.openings + o)
@@ -443,6 +448,14 @@ object PlanOps {
         val id = (plan.fences.maxOfOrNull { it.id } ?: 0) + 1
         return plan.copy(fences = plan.fences + Fence(id, kind, points.mapIndexed { i, p -> Node(i, p.x.roundToInt(), p.y.roundToInt()) }))
     }
+
+    fun addRoad(plan: Plan, points: List<P>, surface: Surface, width: Int): Plan {
+        if (points.size < 2) return plan
+        val id = (plan.roads.maxOfOrNull { it.id } ?: 0) + 1
+        return plan.copy(roads = plan.roads + Road(id, points.mapIndexed { i, p -> Node(i, p.x.roundToInt(), p.y.roundToInt()) }, width, surface))
+    }
+    fun updateRoad(plan: Plan, r: Road): Plan = plan.copy(roads = plan.roads.map { if (it.id == r.id) r else it })
+    fun deleteRoad(plan: Plan, id: Int): Plan = plan.copy(roads = plan.roads.filter { it.id != id })
 
     fun updateFence(plan: Plan, f: Fence): Plan = plan.copy(fences = plan.fences.map { if (it.id == f.id) f else it })
     fun deleteFence(plan: Plan, id: Int): Plan = plan.copy(fences = plan.fences.filter { it.id != id })

@@ -570,11 +570,11 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         val half = max(mesh.maxX - mesh.minX, mesh.maxZ - mesh.minZ) / 2
         // the ring the pictures stand on, close round the plot; the near ground comes in to just off the house
         val ringR = half + max(8f, half * 0.7f)
-        val nearR = half + 1.5f
+        val nearR = half + 0.3f
         val s = Math.toRadians(south.toDouble())
         val dirs = listOf(floatArrayOf(sin(s).toFloat(), -cos(s).toFloat()), floatArrayOf(cos(s).toFloat(), sin(s).toFloat()),
             floatArrayOf(-sin(s).toFloat(), cos(s).toFloat()), floatArrayOf(-cos(s).toFloat(), -sin(s).toFloat()))
-        val gy = mesh.groundY + 0.03f
+        val gy = mesh.groundY + 0.02f
         val span = 110.0                 // degrees each picture covers: 90 and 10 more each side to blend with the next
         val cols = 28; val groundRows = 10
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -608,13 +608,18 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                 if (stand) {
                     put(c0, ringR, gy + upH, 0f, 1f); put(c1, ringR, gy + upH, 0f, 1f); put(c1, ringR, gy, hz, 1f)
                     put(c0, ringR, gy + upH, 0f, 1f); put(c1, ringR, gy, hz, 1f); put(c0, ringR, gy, hz, 1f)
+                    // the photo's sky goes on up, its top row stretched, fading out high above
+                    val top = gy + upH * 3f
+                    put(c0, ringR, top, 0.002f, 0f); put(c1, ringR, top, 0.002f, 0f); put(c1, ringR, gy + upH, 0.002f, 1f)
+                    put(c0, ringR, top, 0.002f, 0f); put(c1, ringR, gy + upH, 0.002f, 1f); put(c0, ringR, gy + upH, 0.002f, 1f)
                 }
                 // lying part: from the ring in to near the house, fading to nothing at the house
                 for (j in 0 until groundRows) {
                     val f0 = j.toFloat() / groundRows; val f1 = (j + 1).toFloat() / groundRows
                     val r0 = ringR - (ringR - nearR) * f0; val r1 = ringR - (ringR - nearR) * f1
                     val v0 = hz + (1 - hz) * f0; val v1 = hz + (1 - hz) * f1
-                    fun fade(f: Float) = ((1f - f) / 0.6f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+                    // the picture's ground right up to the house, only its last stretch fading into the plain ground
+                    fun fade(f: Float) = ((1f - f) / 0.3f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
                     put(c0, r0, gy, v0, fade(f0)); put(c1, r0, gy, v0, fade(f0)); put(c1, r1, gy, v1, fade(f1))
                     put(c0, r0, gy, v0, fade(f0)); put(c1, r1, gy, v1, fade(f1)); put(c0, r1, gy, v1, fade(f1))
                 }
@@ -680,6 +685,14 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         Matrix.multiplyMM(mvp, 0, proj, 0, viewM, 0)
         lastMvp = mvp
         if (photosChanged) loadPhotos()
+        // with photos round the plot the ground is theirs: the plain ground under them grey, not grass
+        run {
+            val c = if (photoTex.any { it != 0 }) 0x8F8D88 else 0x9DB58E
+            for (k in 0 until mesh.groundCount) {
+                val o = k * Mesh.STRIDE + 6
+                buffer.put(o, (c shr 16 and 255) / 255f); buffer.put(o + 1, (c shr 8 and 255) / 255f); buffer.put(o + 2, (c and 255) / 255f)
+            }
+        }
         val count = if (inside) mesh.vertexCount else mesh.openCount
 
         // 1. Shadow map from the sun.

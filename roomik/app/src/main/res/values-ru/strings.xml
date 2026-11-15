@@ -448,4 +448,18 @@
     <string name="posts_none">Без столбов</string>
     <string name="post_step_cm">Шаг столбов, см</string>
     <string name="above_floor_cm">Над полом, см</string>
+    <string name="gate_single">Одностворчатые ворота</string>
+    <string name="gate_sectional">Гаражные секционные</string>
+    <string name="gate_roller">Рольставни</string>
+    <string name="s_asphalt">Асфальт</string>
+    <string name="s_concrete">Бетон</string>
+    <string name="s_pavers">Брусчатка</string>
+    <string name="s_gravel">Гравий</string>
+    <string name="s_dirt">Грунтовка</string>
+    <string name="s_grass_grid">Газонная решётка</string>
+    <string name="road">Дорога</string>
+    <string name="hint_gate">Выберите тип ворот и коснитесь стены или забора</string>
+    <string name="hint_road">Касайтесь поворотов дороги; последний ещё раз (или ✓) — готово</string>
+    <string name="gate_kind">Тип</string>
+    <string name="roads_sec">Дороги и дорожки</string>
 </resources>

@@ -232,7 +232,9 @@ enum class FenceKind(val color: Int) {
 enum class FencePosts { OWN, CONCRETE, NONE }
 
 /** Gates in a fence: a car gate with two swinging leaves or one sliding leaf, or a small gate for people. */
-enum class GateKind(val width: Int) { SWING(3500), SLIDING(4000), WICKET(1000) }
+enum class GateKind(val width: Int) { SWING(3500), SLIDING(4000), WICKET(1000),
+    /** One wide swinging leaf; a garage door lifting up in panels (sectional); a roller shutter. */
+    SINGLE(3000), SECTIONAL(2500), ROLLER(2500) }
 
 /** A gate in a fence, its middle [at] mm along the fence from its first point, [width] mm wide. */
 @Serializable
@@ -261,7 +263,9 @@ data class Heights(val socket: Int = 300, val switch: Int = 900, val board: Int 
 
 /** A door with a leaf, a doorway with only a frame (no leaf), or a window. */
 @Serializable
-enum class OpeningKind { DOOR, WINDOW, PASSAGE }
+enum class OpeningKind { DOOR, WINDOW, PASSAGE,
+    /** A gate for cars or people in a wall (a fence built as a wall, a garage): of the kind [Opening.gate]. */
+    GATE }
 
 /**
  * A door or window in a wall: ([x], [y]) is its middle on the wall's centre line, ([nx], [ny]) the side a door opens to.
@@ -273,7 +277,17 @@ data class Opening(
     val width: Int, val height: Int, val sill: Int = 0,
     /** For a door: the hinge is at the far end of the opening (seen from the wall's start) instead of the near end. */
     val hingeEnd: Boolean = false,
+    /** For a gate: how it opens. */
+    val gate: GateKind = GateKind.SLIDING,
 )
+
+/** What a road or path is made of, with its colour. */
+@Serializable
+enum class Surface(val color: Int) { ASPHALT(0x4A4D52), CONCRETE(0xB9B6AE), PAVERS(0xA87E66), GRAVEL(0xA79F90), DIRT(0x9C8668), GRASS_GRID(0x7E9A6A) }
+
+/** A road, drive or path on the ground: along [points] (plan mm), [width] mm wide, of [surface]. */
+@Serializable
+data class Road(val id: Int, val points: List<Node>, val width: Int = 3500, val surface: Surface = Surface.ASPHALT)
 
 /**
  * A place that is not a closed room: a garage drawn with open walls, a yard, a terrace. Points outside every closed room
@@ -328,6 +342,8 @@ data class Plan(
     val fences: List<Fence> = emptyList(),
     val platforms: List<Platform> = emptyList(),
     val pillars: List<Pillar> = emptyList(),
+    /** Roads and paths drawn on this level; they lie on the ground. */
+    val roads: List<Road> = emptyList(),
     /** Floors above this one, from the lowest; only the ground floor (the plan itself) has them. */
     val floors: List<Plan> = emptyList(),
     /** Floors below ground, from the one just under the ground floor down. */

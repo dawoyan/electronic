@@ -98,6 +98,42 @@ class Mesh(
                 v(t0 + side * 0.4, y, 0f, 1f, 0f, 0x2F4F7F); v(t1 - side * 0.4, y, 0f, 1f, 0f, 0x2F4F7F); v(t0 - side * 0.4, y, 0f, 1f, 0f, 0x2F4F7F)
             }
 
+            // roads and paths, drawn on any level, lie on the ground: strips with round joins
+            if (ground > 0) {
+                var lift = 0.05f
+                for (j in root.levels) for (rd in root.floor(j).roads) {
+                    val pts = rd.points.map { P(it.x.toDouble(), it.y.toDouble()) }
+                    val hw = rd.width / 2.0; val col = rd.surface.color; val y = groundY + lift
+                    for (k in 1 until pts.size) {
+                        val a = pts[k - 1]; val b = pts[k]; if ((b - a).len < 1) continue
+                        val n = (b - a).norm().left() * hw
+                        val q = listOf(a + n, b + n, b - n, a - n)
+                        for (t in intArrayOf(0, 2, 1, 0, 3, 2)) v(q[t], y, 0f, 1f, 0f, col)
+                    }
+                    for (k in 1 until pts.size - 1) {
+                        val c = pts[k]
+                        for (m in 0 until 16) {
+                            val a0 = 2 * Math.PI * m / 16; val a1 = 2 * Math.PI * (m + 1) / 16
+                            v(c, y, 0f, 1f, 0f, col); v(c + P(Math.cos(a1), Math.sin(a1)) * hw, y, 0f, 1f, 0f, col); v(c + P(Math.cos(a0), Math.sin(a0)) * hw, y, 0f, 1f, 0f, col)
+                        }
+                    }
+                    // a kerb of a darker shade along paved ones
+                    if (rd.surface == Surface.ASPHALT || rd.surface == Surface.PAVERS || rd.surface == Surface.CONCRETE) {
+                        val kc = Facings.shade(col, if (rd.surface == Surface.ASPHALT) 1.9 else 0.8)
+                        for (k in 1 until pts.size) {
+                            val a = pts[k - 1]; val b = pts[k]; if ((b - a).len < 1) continue
+                            val dd = (b - a).norm(); val n = dd.left()
+                            for (sd in listOf(1.0, -1.0)) {
+                                val e0 = a + n * (sd * hw); val e1 = b + n * (sd * hw); val i0 = a + n * (sd * (hw - 100)); val i1 = b + n * (sd * (hw - 100))
+                                val q = listOf(e0, e1, i1, i0)
+                                for (t in intArrayOf(0, 2, 1, 0, 3, 2)) v(q[t], y + 0.002f, 0f, 1f, 0f, kc)
+                            }
+                        }
+                    }
+                    lift += 0.003f
+                }
+            }
+
             // the ground round the house goes with the ground
             val levels = shown.toList() + if (ground > 0 && root.site != null) listOf(SITE) else emptyList()
             for (fi in levels) {
@@ -315,6 +351,10 @@ class Mesh(
                     val mid = a + d * ((cut.t0 + cut.t1) / 2)
                     val y1c = minOf(y1, cap(mid))
                     if (y1c > y0) box(rect(mid, d, (cut.t1 - cut.t0) / 2, 12.0), y0, y1c, 0xA9D4EE)
+                } else if (o.kind == OpeningKind.GATE) {
+                    // a gate closed in its opening: leaves, a garage door or a shutter
+                    for (part in Fences.gate(a + d * cut.t0, a + d * cut.t1, o.gate, (y1 - y0) * 1000.0))
+                        box(part.corners, y0 + (part.z0 / 1000).toFloat(), y0 + (part.z1 / 1000).toFloat(), part.color)
                 } else if (o.kind == OpeningKind.DOOR) {
                     val no = P(o.nx, o.ny)
                     // The leaf stands open about 75°, turned on its hinge towards the room it opens into.

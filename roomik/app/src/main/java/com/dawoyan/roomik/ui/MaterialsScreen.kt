@@ -104,7 +104,13 @@ fun MaterialsScreen(vm: AppViewModel) {
         Line(com.dawoyan.roomik.core.Facings.name(f, lang), num(m2 * 1.1, 1) + " " + stringResource(R.string.m2),
             if (n > 0) stringResource(R.string.facade_note, num(m2, 1), n) + " · " + f.stone.blockW / 10 + "×" + f.stone.blockH / 10 + " " + stringResource(R.string.cm) else "")
     }
-    val sections = listOf(R.string.facades to facades, R.string.tool_systems to systems, R.string.models_sec to models)
+    // roads and paths: m² of each surface
+    val roads = plan.allFloorsList().flatMap { it.roads }.groupBy { it.surface }.map { (k, rs) ->
+        val len = rs.sumOf { r -> (1 until r.points.size).sumOf { i -> P((r.points[i].x - r.points[i - 1].x).toDouble(), (r.points[i].y - r.points[i - 1].y).toDouble()).len } }
+        val m2 = rs.sumOf { r -> (1 until r.points.size).sumOf { i -> P((r.points[i].x - r.points[i - 1].x).toDouble(), (r.points[i].y - r.points[i - 1].y).toDouble()).len } * r.width } / 1e6
+        Line(surfaceName(k), num(m2, 1) + " " + stringResource(R.string.m2), num(len / 1000, 1) + " " + stringResource(R.string.m))
+    }
+    val sections = listOf(R.string.facades to facades, R.string.roads_sec to roads, R.string.tool_systems to systems, R.string.models_sec to models)
         .map { stringResource(it.first) to it.second }.filter { it.second.isNotEmpty() }
     val estimate = stringResource(R.string.estimate)
     val title = stringResource(R.string.materials)

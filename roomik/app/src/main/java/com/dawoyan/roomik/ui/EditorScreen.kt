@@ -144,6 +144,8 @@ import com.dawoyan.roomik.core.Platforms
 import com.dawoyan.roomik.core.Fences
 import com.dawoyan.roomik.core.Facing
 import com.dawoyan.roomik.core.Facings
+import com.dawoyan.roomik.core.Road
+import com.dawoyan.roomik.core.Surface
 import com.dawoyan.roomik.core.FencePosts
 import com.dawoyan.roomik.core.shownColor
 import com.dawoyan.roomik.core.ROOF_COLORS
@@ -202,9 +204,9 @@ import com.dawoyan.roomik.core.dot
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class Tool { SELECT, WALL, PILLAR, ROOM, DOOR, WINDOW, STAIRS, ROOF, PLATFORM, FENCE, PLACE, ELECTRIC, INTERIOR, SYSTEMS }
+enum class Tool { SELECT, WALL, PILLAR, ROOM, DOOR, WINDOW, STAIRS, ROOF, PLATFORM, FENCE, PLACE, ELECTRIC, INTERIOR, SYSTEMS, GATE, ROAD }
 
-private val BUILD = setOf(Tool.WALL, Tool.PILLAR, Tool.ROOM, Tool.DOOR, Tool.WINDOW, Tool.STAIRS, Tool.ROOF, Tool.PLATFORM, Tool.FENCE, Tool.PLACE)
+private val BUILD = setOf(Tool.WALL, Tool.PILLAR, Tool.ROOM, Tool.DOOR, Tool.WINDOW, Tool.STAIRS, Tool.ROOF, Tool.PLATFORM, Tool.FENCE, Tool.PLACE, Tool.GATE, Tool.ROAD)
 
 sealed interface Sel {
     data class Corner(val id: Int) : Sel
@@ -221,6 +223,7 @@ sealed interface Sel {
     data class RoofSel(val id: Int) : Sel
     data class PlatformSel(val id: Int) : Sel
     data class FenceSel(val id: Int) : Sel
+    data class RoadSel(val id: Int) : Sel
     data class PillarSel(val id: Int) : Sel
     /** A 3D model brought in from Idea 3D (or a 3MF/STL/OBJ file). */
     data class ModelSel(val id: Int) : Sel
@@ -249,7 +252,7 @@ class EditorState {
     /** With the Select tool: pick only things of this tool (roofs, walls, electrics…); null picks anything. */
     var selectOnly by mutableStateOf<Tool?>(Tool.WALL)
     /** What taps and drags may pick and change: the open tool's things, or with Select, [selectOnly]. */
-    val scope: Tool? get() = (if (tool == Tool.SELECT) selectOnly else tool)?.let { if (it == Tool.WINDOW) Tool.DOOR else it }
+    val scope: Tool? get() = (if (tool == Tool.SELECT) selectOnly else tool)?.let { if (it == Tool.WINDOW || it == Tool.GATE) Tool.DOOR else it }
     /** A cable or pipe being drawn by finger (plan mm). */
     var stroke by mutableStateOf<List<P>?>(null)
     /** A short message to show once (a string resource). */
@@ -308,6 +311,11 @@ class EditorState {
     /** Points of the pipe being drawn. */
     var pipePts by mutableStateOf<List<P>>(emptyList())
     var fenceKind by mutableStateOf(FenceKind.PICKET)
+    /** The gate the Gate tool puts in a wall or fence. */
+    var gateKind by mutableStateOf(GateKind.SLIDING)
+    /** The road the Road tool draws: its surface and width, mm. */
+    var surface by mutableStateOf(Surface.ASPHALT)
+    var roadWidth by mutableStateOf(3500)
     /** The gate picked in the fence picked, or null. */
     var gateIndex by mutableStateOf<Int?>(null)
     /** A gate of this kind goes where the fence picked is tapped next (or the picked one moves there, [gateMoving]). */
@@ -631,7 +639,7 @@ fun EditorScreen(vm: AppViewModel) {
                         (ed.tool == Tool.INTERIOR && ed.itemKind == null) || (ed.tool == Tool.WALL && ed.idle) -> R.string.hint_choose
                     ed.tool == Tool.SYSTEMS -> when (ed.systemMode) { "warm" -> R.string.hint_warm; "radiator" -> R.string.hint_radiator; else -> R.string.hint_pipe_1 }
                     ed.tool == Tool.ELECTRIC -> if (ed.cableMode) R.string.hint_cable_1 else R.string.hint_electric
-                    else -> when (ed.tool) { Tool.WALL -> R.string.hint_wall; Tool.PILLAR -> R.string.hint_pillar; Tool.ROOM -> R.string.hint_room; Tool.DOOR, Tool.WINDOW -> R.string.hint_opening; Tool.PLACE -> R.string.hint_place; Tool.STAIRS -> R.string.hint_stairs; Tool.ROOF -> R.string.hint_roof; Tool.PLATFORM -> R.string.hint_platform; Tool.FENCE -> R.string.hint_fence; Tool.INTERIOR -> R.string.hint_interior; else -> R.string.hint_select }
+                    else -> when (ed.tool) { Tool.WALL -> R.string.hint_wall; Tool.PILLAR -> R.string.hint_pillar; Tool.ROOM -> R.string.hint_room; Tool.DOOR, Tool.WINDOW -> R.string.hint_opening; Tool.PLACE -> R.string.hint_place; Tool.STAIRS -> R.string.hint_stairs; Tool.ROOF -> R.string.hint_roof; Tool.PLATFORM -> R.string.hint_platform; Tool.FENCE -> R.string.hint_fence; Tool.GATE -> R.string.hint_gate; Tool.ROAD -> R.string.hint_road; Tool.INTERIOR -> R.string.hint_interior; else -> R.string.hint_select }
                 }) + when {
                     ed.tool == Tool.ELECTRIC -> "\n" + stringResource(R.string.el_counts, plan.points.filter { it.kind == PointKind.SOCKET }.sumOf { it.count },
                         plan.points.count { it.kind == PointKind.SWITCH }, plan.points.count { it.kind == PointKind.LAMP })
@@ -782,6 +790,10 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     val pts = f.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= wallR / ed.scale }
                 }?.let { out += Sel.FenceSel(it.id) }
+                if (ok(Tool.ROAD)) p.roads.lastOrNull { r ->
+                    val pts = r.points.map { P(it.x.toDouble(), it.y.toDouble()) }
+                    (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) }
+                }?.let { out += Sel.RoadSel(it.id) }
                 if (ok(Tool.ROOF) && Layer.ROOF !in vm.hidden && !(deep && (ed.electricsShown || ed.systemsShown))) p.roofs.firstOrNull { rf ->
                     roofLines(rf).any { (a, b) -> Geo.distToSegment(w, a, b) <= wallR / ed.scale } || ((sc == Tool.ROOF || deep) && Roofs.covers(rf, w))
                 }?.let { out += Sel.RoofSel(it.id) }
@@ -1194,7 +1206,23 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             val after = PlanOps.addItem(before, "radiator", q.x.roundToInt(), q.y.roundToInt())
                             vm.commit(after, before); ed.sel = Sel.ItemSel(after.items.last().id)
                         }
-                        ed.tool == Tool.FENCE && ed.pipePts.size >= 2 && (ed.pipePts.last() - w).len <= nodeR * 1.6 / ed.scale -> finishDrawing(vm, ed)
+                        (ed.tool == Tool.FENCE || ed.tool == Tool.ROAD) && ed.pipePts.size >= 2 && (ed.pipePts.last() - w).len <= nodeR * 1.6 / ed.scale -> finishDrawing(vm, ed)
+                        ed.tool == Tool.ROAD && (h !is Sel.RoadSel || ed.pipePts.isNotEmpty()) -> {
+                            var q = snap(before, w).first
+                            ed.pipePts.lastOrNull()?.let { q = align(q, listOf(it)) }
+                            ed.pipePts = ed.pipePts + q
+                        }
+                        // a gate: into the fence tapped, else into the wall tapped
+                        ed.tool == Tool.GATE && h !is Sel.OpeningSel -> {
+                            val near = before.fences.map { it to Fences.project(it, w) }.filter { it.second.second <= 40.dp.toPx() / ed.scale }.minByOrNull { it.second.second }
+                            if (near != null) {
+                                val (f, pr) = near
+                                vm.commit(PlanOps.updateFence(before, f.copy(gates = f.gates + Gate(pr.first.roundToInt(), ed.gateKind.width, ed.gateKind))), before)
+                                ed.sel = Sel.FenceSel(f.id); ed.gateIndex = f.gates.size
+                            } else PlanOps.addOpening(before, OpeningKind.GATE, snap(before, w).first, 1500.0)
+                                ?.let { a -> val g = a.openings.last(); val after = if (g.gate != ed.gateKind) PlanOps.updateOpening(a, g.copy(gate = ed.gateKind, width = ed.gateKind.width)) else a
+                                    vm.commit(after, before); ed.sel = Sel.OpeningSel(g.id) }
+                        }
                         ed.tool == Tool.FENCE && (h !is Sel.FenceSel || ed.pipePts.isNotEmpty()) -> {
                             var q = snap(before, w).first
                             ed.pipePts.lastOrNull()?.let { q = align(q, listOf(it)) }
@@ -1397,6 +1425,22 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         // The floor below, faint, to draw on top of; its stairs show where they come up.
         below?.let { b -> for (w in belowShapes) drawPath(path(w.outline), Color(0x33303A4B)) }
         val sel = ed.sel
+        // roads and paths under everything: a wide band of the surface, its edges a little darker
+        for (rd in plan.roads) {
+            val pts = rd.points.map { ed.toScreen(P(it.x.toDouble(), it.y.toDouble())) }
+            val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
+            val wpx = maxOf(4.dp.toPx(), rd.width * ed.scale)
+            val c = Color(0xFF000000 or rd.surface.color.toLong())
+            val on = sel is Sel.RoadSel && sel.id == rd.id
+            drawPath(pth, if (on) accent.copy(alpha = 0.6f) else Color(0x55000000), style = Stroke(wpx + 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            drawPath(pth, c, style = Stroke(wpx, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            when (rd.surface) {
+                Surface.GRAVEL, Surface.DIRT -> drawPath(pth, Color(0x33FFFFFF), style = Stroke(wpx * 0.85f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 7f)), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                Surface.PAVERS, Surface.GRASS_GRID -> drawPath(pth, Color(0x33000000), style = Stroke(wpx * 0.9f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.5f, maxOf(3f, 200f * ed.scale))), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                Surface.ASPHALT -> if (rd.width >= 3000) drawPath(pth, Color(0xAAFFFFFF), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
+                else -> {}
+            }
+        }
         rooms.forEachIndexed { i, r ->
             val p = path(r.polygon)
             drawPath(p, Color(0xFF000000 or Palette.floor(r, i).toLong()))
@@ -1518,6 +1562,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 if (o.kind == OpeningKind.WINDOW) {
                     drawPath(path(listOf(p0 + n * ht, p1 + n * ht, p1 - n * ht, p0 - n * ht)), ink, style = Stroke(thin))
                     drawLine(ink, ed.toScreen(p0), ed.toScreen(p1), thin)
+                } else if (o.kind == OpeningKind.GATE) {
+                    drawLine(ink, ed.toScreen(p0 + n * ht), ed.toScreen(p0 - n * ht), thin * 1.5f)
+                    drawLine(ink, ed.toScreen(p1 + n * ht), ed.toScreen(p1 - n * ht), thin * 1.5f)
+                    val no = P(o.nx, o.ny)
+                    gateSymbol(ed, p0 + no * ht, p1 + no * ht, no, o.gate, if (on) accent else Color(0xFF2E3136), 2.dp.toPx())
                 } else if (o.kind == OpeningKind.PASSAGE) {
                     // a frame and no leaf: the two jambs
                     drawLine(ink, ed.toScreen(p0 + n * ht), ed.toScreen(p0 - n * ht), thin * 1.5f)
@@ -1738,28 +1787,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 val gcol = if (on && ed.gateIndex == gi) Color(0xFFE08A00) else if (on) accent else Color(0xFF2E3136)
                 val n = d.left()
                 val sw = 2.dp.toPx()
-                fun arc(hinge: P, toward: P) {
-                    val r = (toward - hinge).len
-                    val open = hinge + n * r
-                    drawLine(gcol, ed.toScreen(hinge), ed.toScreen(open), sw * 1.5f)
-                    val steps = 12
-                    val arcPath = Path()
-                    for (k in 0..steps) {
-                        val a = Math.PI / 2 * k / steps
-                        val q = hinge + (toward - hinge) * Math.cos(a) + n * (r * Math.sin(a))
-                        val o = ed.toScreen(q); if (k == 0) arcPath.moveTo(o.x, o.y) else arcPath.lineTo(o.x, o.y)
-                    }
-                    drawPath(arcPath, gcol, style = Stroke(sw * 0.7f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
-                }
-                val mid = (pa + pb) * 0.5
-                when (g.kind) {
-                    GateKind.SWING -> { arc(pa, mid); arc(pb, mid) }
-                    GateKind.WICKET -> arc(pa, pb)
-                    GateKind.SLIDING -> {
-                        drawLine(gcol, ed.toScreen(pa + n * 120.0), ed.toScreen(pb + n * 120.0), sw * 2f)
-                        drawLine(gcol, ed.toScreen(pb + n * 120.0), ed.toScreen(pb + d * (pb - pa).len + n * 120.0), sw * 0.7f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
-                    }
-                }
+                gateSymbol(ed, pa, pb, n, g.kind, gcol, sw)
                 for (q in listOf(pa, pb)) drawCircle(gcol, 4.dp.toPx(), ed.toScreen(q))
             }
             if (on) for ((i, hp) in Fences.handles(f).withIndex()) {
@@ -1769,7 +1797,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
         }
         if (ed.pipePts.isNotEmpty()) {
-            val col = if (ed.tool == Tool.FENCE) Color(0xFF000000 or ed.fenceKind.color.toLong()) else Color(0xFF000000 or (ed.system ?: SystemKind.WATER_COLD).color.toLong())
+            val col = if (ed.tool == Tool.ROAD) Color(0xFF000000 or ed.surface.color.toLong()) else if (ed.tool == Tool.FENCE) Color(0xFF000000 or ed.fenceKind.color.toLong()) else Color(0xFF000000 or (ed.system ?: SystemKind.WATER_COLD).color.toLong())
             drawPath(roundedPath(ed.pipePts.map { ed.toScreen(it) }, 14.dp.toPx()), col, style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
             for (q in ed.pipePts) drawCircle(col, 4.dp.toPx(), ed.toScreen(q))
         }
@@ -2092,6 +2120,7 @@ private fun toolOf(s: Sel): Tool = when (s) {
     is Sel.Corner, is Sel.WallSel, is Sel.WallsSel -> Tool.WALL
     is Sel.RoomSel -> Tool.ROOM
     is Sel.OpeningSel -> Tool.DOOR
+    is Sel.RoadSel -> Tool.ROAD
     is Sel.StairSel -> Tool.STAIRS
     is Sel.RoofSel -> Tool.ROOF
     is Sel.PlatformSel -> Tool.PLATFORM
@@ -2420,6 +2449,12 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     val pipe = (sel as? Sel.PipeSel)?.let { s -> plan.pipes.firstOrNull { it.id == s.id } }
     val roof = (sel as? Sel.RoofSel)?.let { s -> plan.roofs.firstOrNull { it.id == s.id } }
     val fence = (sel as? Sel.FenceSel)?.let { s -> plan.fences.firstOrNull { it.id == s.id } }
+    val road = (sel as? Sel.RoadSel)?.let { s -> plan.roads.firstOrNull { it.id == s.id } }
+    var roadWidth by remember { mutableStateOf(false) }
+    if (roadWidth && road != null) TextDialog(stringResource(R.string.road), stringResource(R.string.y_width) + ", " + stringResource(R.string.cm), cm(road.width.toDouble()), numeric = true,
+        onDismiss = { roadWidth = false }) { t ->
+        roadWidth = false; t.replace(',', '.').toDoubleOrNull()?.let { vm.commit(PlanOps.updateRoad(plan, road.copy(width = (it * 10).roundToInt().coerceIn(300, 20000)))) }
+    }
     val platform = (sel as? Sel.PlatformSel)?.let { s -> plan.platforms.firstOrNull { it.id == s.id } }
     val pillar = (sel as? Sel.PillarSel)?.let { s -> plan.pillars.firstOrNull { it.id == s.id } }
     val feedSel = sel as? Sel.FeedSel
@@ -2556,17 +2591,30 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         if (ed.scope == Tool.WALL || ed.scope == Tool.PILLAR) AreaChip(ed)
                         Text(stringResource(R.string.sel_only), Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
                         for ((t, label) in listOf(Tool.WALL to R.string.tool_build, Tool.PILLAR to R.string.pillars, Tool.ROOM to R.string.tool_room, Tool.DOOR to R.string.sel_doors,
-                            Tool.STAIRS to R.string.stairs, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fences, Tool.PLACE to R.string.place,
+                            Tool.STAIRS to R.string.stairs, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fences, Tool.ROAD to R.string.road, Tool.PLACE to R.string.place,
                             Tool.ELECTRIC to R.string.tool_electric, Tool.INTERIOR to R.string.tool_interior, Tool.SYSTEMS to R.string.tool_systems))
                             FilterChip(ed.scope == t, onClick = { ed.selectOnly = t; ed.sel = null; ed.lastTap = null }, label = { Text(stringResource(label)) })
                     }
-                    ed.tool in BUILD && ed.tool != Tool.FENCE -> {
+                    ed.tool in BUILD && ed.tool != Tool.FENCE && ed.tool != Tool.ROAD -> {
                       if (ed.tool == Tool.WALL || ed.tool == Tool.PILLAR) AreaChip(ed)
-                      for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.PILLAR to R.string.pillar, Tool.ROOM to R.string.tool_room, Tool.DOOR to R.string.door, Tool.WINDOW to R.string.window, Tool.STAIRS to R.string.stairs, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fence, Tool.PLACE to R.string.place))
-                        FilterChip(ed.tool == t && !ed.idle, onClick = { ed.tool = t; ed.idle = false; if (t != Tool.WALL && t != Tool.PILLAR) ed.area = false }, label = { Text(stringResource(label)) })
+                      // a gate: which kind first, then a tap in a wall or a fence puts it there
+                      if (ed.tool == Tool.GATE) {
+                        for (k in GateKind.entries) FilterChip(ed.gateKind == k, onClick = { ed.gateKind = k }, label = { Text(gateName(k)) })
+                        Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant).align(Alignment.CenterVertically))
+                      }
+                      for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.PILLAR to R.string.pillar, Tool.ROOM to R.string.tool_room, Tool.DOOR to R.string.door, Tool.WINDOW to R.string.window, Tool.GATE to R.string.gate, Tool.STAIRS to R.string.stairs, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fence, Tool.ROAD to R.string.road, Tool.PLACE to R.string.place))
+                        FilterChip(ed.tool == t && !ed.idle, onClick = { finishDrawing(vm, ed); ed.tool = t; ed.idle = false; if (t != Tool.WALL && t != Tool.PILLAR) ed.area = false }, label = { Text(stringResource(label)) })
+                    }
+                    ed.tool == Tool.ROAD -> {
+                        // what the road is made of and how wide, then tap its turns
+                        for (k in Surface.entries) FilterChip(ed.surface == k, onClick = { ed.surface = k }, label = { Text(surfaceName(k)) },
+                            leadingIcon = { Box(Modifier.size(10.dp).background(Color(0xFF000000 or k.color.toLong()), androidx.compose.foundation.shape.CircleShape)) })
+                        ChipMenu("↔ " + cm(ed.roadWidth.toDouble()) + " ▾", listOf(1000, 1500, 2500, 3500, 4500, 6000).map { cm(it.toDouble()) }) { k -> ed.roadWidth = listOf(1000, 1500, 2500, 3500, 4500, 6000)[k] }
+                        for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.GATE to R.string.gate, Tool.FENCE to R.string.fence, Tool.ROAD to R.string.road))
+                            FilterChip(ed.tool == t, onClick = { finishDrawing(vm, ed); ed.tool = t; ed.idle = false }, label = { Text(stringResource(label)) })
                     }
                     ed.tool == Tool.FENCE -> {
-                        for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fence))
+                        for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.GATE to R.string.gate, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fence, Tool.ROAD to R.string.road))
                             FilterChip(ed.tool == t, onClick = { finishDrawing(vm, ed); ed.tool = t; ed.idle = false }, label = { Text(stringResource(label)) })
                         for (k in FenceKind.entries) FilterChip(ed.fenceKind == k, onClick = { ed.fenceKind = k },
                             label = { Text(fenceName(k)) }, leadingIcon = { Box(Modifier.size(10.dp).background(Color(0xFF000000 or k.color.toLong()), androidx.compose.foundation.shape.CircleShape)) })
@@ -2617,7 +2665,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
         }
         // nothing chosen: no row (the hints flash on the plan instead)
         val group = sel as? Sel.GroupSel
-        val idle = group == null && manyWalls == null && feed == null && model == null && pillar == null && route == null && wall == null && corner == null && room == null && point == null && roof == null && platform == null && fence == null &&
+        val idle = group == null && manyWalls == null && road == null && feed == null && model == null && pillar == null && route == null && wall == null && corner == null && room == null && point == null && roof == null && platform == null && fence == null &&
             pipe == null && stair == null && place == null && opening == null && item == null && picked == null && ed.pipePts.isEmpty() && !(ed.tool == Tool.ELECTRIC && ed.cableMode)
         if (!idle) Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
@@ -2954,7 +3002,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         IconButton(onClick = { joinToBoard(listOf(point.id)) }) { Icon(Icons.Default.Bolt, stringResource(R.string.join_board)) }
                     IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deletePoint(plan, point.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
-                ed.tool == Tool.FENCE && ed.pipePts.isNotEmpty() -> {
+                (ed.tool == Tool.FENCE || ed.tool == Tool.ROAD) && ed.pipePts.isNotEmpty() -> {
                     Text(stringResource(R.string.hint_pipe_2), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     IconButton(onClick = { ed.pipePts = ed.pipePts.dropLast(1) }) { Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.undo)) }
                     IconButton(onClick = { ed.pipePts = emptyList() }) { Icon(Icons.Default.Close, stringResource(R.string.cancel)) }
@@ -3074,6 +3122,29 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     }
                     IconButton(onClick = { editPlace = true }) { Icon(Icons.Default.Edit, stringResource(R.string.edit)) }
                     IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deletePlace(plan, place.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
+                }
+                road != null -> {
+                    Column(Modifier.padding(end = 6.dp)) {
+                        Text(stringResource(R.string.road), style = MaterialTheme.typography.titleSmall)
+                        val len = (1 until road.points.size).sumOf { k -> (P(road.points[k].x.toDouble(), road.points[k].y.toDouble()) - P(road.points[k - 1].x.toDouble(), road.points[k - 1].y.toDouble())).len }
+                        Text(num(len / 1000, 1) + " " + stringResource(R.string.m) + " · " + num(len * road.width / 1e6, 1) + " " + stringResource(R.string.m2), style = MaterialTheme.typography.bodySmall)
+                    }
+                    PropsRow(Modifier) {
+                        ChipMenu(surfaceName(road.surface) + " ▾", Surface.entries.map { surfaceName(it) }) { k -> vm.commit(PlanOps.updateRoad(plan, road.copy(surface = Surface.entries[k]))) }
+                        AssistChip(onClick = { roadWidth = true }, label = { Text("↔ " + cm(road.width.toDouble())) })
+                    }
+                    IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deleteRoad(plan, road.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
+                }
+                opening != null && opening.kind == OpeningKind.GATE -> {
+                    Text(gateName(opening.gate), Modifier.widthIn(max = 120.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    PropsRow(Modifier.padding(start = 6.dp)) {
+                        AssistChip(onClick = { editOpening = true }, label = { Text(cm(opening.width.toDouble()) + " × " + cm(opening.height.toDouble())) })
+                        ChipMenu(stringResource(R.string.gate_kind) + " ▾", GateKind.entries.map { gateName(it) }) { k ->
+                            vm.commit(PlanOps.updateOpening(plan, opening.copy(gate = GateKind.entries[k], width = GateKind.entries[k].width))) }
+                    }
+                    // which side it opens to (or slides along)
+                    IconButton(onClick = { vm.commit(PlanOps.updateOpening(plan, opening.copy(nx = -opening.nx, ny = -opening.ny))) }) { Icon(Icons.Default.SwapHoriz, stringResource(R.string.flip)) }
+                    IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deleteOpening(plan, opening.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
                 opening != null && opening.kind != OpeningKind.WINDOW -> {
                     // Door: its size first, then four ways to open, or a frame with no leaf.
@@ -3346,7 +3417,7 @@ private fun OpeningDialog(o: Opening, plan: Plan, onDismiss: () -> Unit, onOk: (
     val num = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (win) R.string.window else if (o.kind == OpeningKind.PASSAGE) R.string.passage else R.string.door)) },
+        title = { Text(stringResource(if (win) R.string.window else if (o.kind == OpeningKind.PASSAGE) R.string.passage else if (o.kind == OpeningKind.GATE) R.string.gate else R.string.door)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3822,6 +3893,7 @@ private fun finishDrawing(vm: AppViewModel, ed: EditorState) {
     val plan = vm.plan ?: return
     when {
         ed.tool == Tool.FENCE -> PlanOps.addFence(plan, ed.fenceKind, pts).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.FenceSel(it.fences.last().id) } }
+        ed.tool == Tool.ROAD -> PlanOps.addRoad(plan, pts, ed.surface, ed.roadWidth).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.RoadSel(it.roads.last().id) } }
         ed.tool == Tool.SYSTEMS && ed.systemMode == "pipe" -> PlanOps.addPipe(plan, ed.system ?: SystemKind.WATER_COLD, pts).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.PipeSel(it.pipes.last().id) } }
     }
 }
@@ -3854,7 +3926,12 @@ private fun longestMiddle(pts: List<Offset>): Offset? {
 fun mm2Text(v: Double): String = if (v == Math.floor(v)) v.toInt().toString() else num(v, 2).trimEnd('0')
 
 @Composable
-fun gateName(k: GateKind): String = stringResource(when (k) { GateKind.SWING -> R.string.gate_swing; GateKind.SLIDING -> R.string.gate_sliding; GateKind.WICKET -> R.string.gate_wicket })
+fun gateName(k: GateKind): String = stringResource(when (k) { GateKind.SWING -> R.string.gate_swing; GateKind.SLIDING -> R.string.gate_sliding; GateKind.WICKET -> R.string.gate_wicket
+    GateKind.SINGLE -> R.string.gate_single; GateKind.SECTIONAL -> R.string.gate_sectional; GateKind.ROLLER -> R.string.gate_roller })
+
+@Composable
+fun surfaceName(k: Surface): String = stringResource(when (k) { Surface.ASPHALT -> R.string.s_asphalt; Surface.CONCRETE -> R.string.s_concrete; Surface.PAVERS -> R.string.s_pavers
+    Surface.GRAVEL -> R.string.s_gravel; Surface.DIRT -> R.string.s_dirt; Surface.GRASS_GRID -> R.string.s_grass_grid })
 
 /** A chip that opens a short list to pick from. */
 @Composable
@@ -4144,4 +4221,36 @@ private fun ColorDialog(title: String, current: Int, colors: List<Int>, onDismis
                 .clickable { onPick(c) })
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+}
+
+/** A gate on the plan between [pa] and [pb], opening towards [n]: leaves swinging open, a sliding one with its way, a garage door. */
+private fun DrawScope.gateSymbol(ed: EditorState, pa: P, pb: P, n: P, kind: GateKind, gcol: Color, sw: Float) {
+    val d = (pb - pa).norm()
+    fun arc(hinge: P, toward: P) {
+        val r = (toward - hinge).len
+        drawLine(gcol, ed.toScreen(hinge), ed.toScreen(hinge + n * r), sw * 1.5f)
+        val arcPath = Path()
+        for (k in 0..12) {
+            val a = Math.PI / 2 * k / 12
+            val q = hinge + (toward - hinge) * Math.cos(a) + n * (r * Math.sin(a))
+            val o = ed.toScreen(q); if (k == 0) arcPath.moveTo(o.x, o.y) else arcPath.lineTo(o.x, o.y)
+        }
+        drawPath(arcPath, gcol, style = Stroke(sw * 0.7f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
+    }
+    val mid = (pa + pb) * 0.5
+    when (kind) {
+        GateKind.SWING -> { arc(pa, mid); arc(pb, mid) }
+        GateKind.WICKET, GateKind.SINGLE -> arc(pa, pb)
+        GateKind.SLIDING -> {
+            drawLine(gcol, ed.toScreen(pa + n * 120.0), ed.toScreen(pb + n * 120.0), sw * 2f)
+            drawLine(gcol, ed.toScreen(pb + n * 120.0), ed.toScreen(pb + d * (pb - pa).len + n * 120.0), sw * 0.7f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+        }
+        GateKind.SECTIONAL, GateKind.ROLLER -> {
+            // lifts up: its leaf drawn dashed inside, where it hangs under the ceiling when open
+            drawLine(gcol, ed.toScreen(pa), ed.toScreen(pb), sw * 2f)
+            val depth = if (kind == GateKind.SECTIONAL) 2400.0 else 300.0
+            val box = listOf(pa, pb, pb + n * depth, pa + n * depth, pa).map { ed.toScreen(it) }
+            for (k in 0 until 4) drawLine(gcol, box[k], box[k + 1], sw * 0.7f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+        }
+    }
 }

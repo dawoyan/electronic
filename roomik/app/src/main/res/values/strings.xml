@@ -448,4 +448,18 @@
     <string name="posts_none">No posts</string>
     <string name="post_step_cm">Posts every, cm</string>
     <string name="above_floor_cm">Above the floor, cm</string>
+    <string name="gate_single">Single-leaf gate</string>
+    <string name="gate_sectional">Garage door (sectional)</string>
+    <string name="gate_roller">Roller shutter</string>
+    <string name="s_asphalt">Asphalt</string>
+    <string name="s_concrete">Concrete</string>
+    <string name="s_pavers">Paving stones</string>
+    <string name="s_gravel">Gravel</string>
+    <string name="s_dirt">Dirt road</string>
+    <string name="s_grass_grid">Grass pavers</string>
+    <string name="road">Road</string>
+    <string name="hint_gate">Pick a kind of gate, then tap a wall or a fence where it goes</string>
+    <string name="hint_road">Tap the road\'s turns; tap the last one again (or ✓) to finish</string>
+    <string name="gate_kind">Kind</string>
+    <string name="roads_sec">Roads and paths</string>
 </resources>

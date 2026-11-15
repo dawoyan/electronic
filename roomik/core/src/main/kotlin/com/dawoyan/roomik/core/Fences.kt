@@ -88,25 +88,58 @@ object Fences {
             }
             start += len0
         }
-        // the gates: strong posts either side, closed leaves of iron with bars, a rail under a sliding one
+        // the gates: strong posts either side and the leaves
         for ((i, g) in f.gates.withIndex()) {
             val (g0, g1) = gaps[i]
-            val (pa, da) = at(pts, g0); val (pb, _) = at(pts, g1)
+            val (pa, _) = at(pts, g0); val (pb, _) = at(pts, g1)
             if ((pb - pa).len < 100) continue
-            val gh = maxOf(h, 1500.0)
-            post(pa, 60.0, gh + 100, 0x3A3D42); post(pb, 60.0, gh + 100, 0x3A3D42)
-            val leaves = if (g.kind == GateKind.SWING) listOf(pa + da * 70.0 to (pa + pb) * 0.5 - da * 10.0, (pa + pb) * 0.5 + da * 10.0 to pb - da * 70.0)
-                else listOf(pa + da * 70.0 to pb - da * 70.0)
-            for ((la, lb) in leaves) {
-                val ld = (lb - la).norm(); val ll = (lb - la).len
-                bar(la, lb, 20.0, 80.0, 140.0, GATE); bar(la, lb, 20.0, gh - 60, gh, GATE)
-                bar(la, la + ld * 50.0, 20.0, 80.0, gh, GATE); bar(lb - ld * 50.0, lb, 20.0, 80.0, gh, GATE)
-                // a sheet in the lower part, bars above it
-                bar(la, lb, 5.0, 140.0, gh * 0.55, GATE_SHEET)
-                var x = 120.0
-                while (x < ll - 60) { bar(la + ld * (x - 10), la + ld * (x + 10), 10.0, gh * 0.55, gh - 60, GATE); x += 120 }
+            post(pa, 60.0, maxOf(h, 1500.0) + 100, 0x3A3D42); post(pb, 60.0, maxOf(h, 1500.0) + 100, 0x3A3D42)
+            out += gate(pa, pb, g.kind, maxOf(h, 1500.0))
+        }
+        return out
+    }
+
+    /**
+     * The leaves of a gate of [kind] between its posts [pa] and [pb] (plan mm), [gh] high, closed: two swinging leaves,
+     * one wide leaf, a sliding leaf on its rail (running on past [pb] where it slides open), a small wicket, a garage
+     * door of panels, or a roller shutter in its box.
+     */
+    fun gate(pa: P, pb: P, kind: GateKind, gh: Double): List<FPart> {
+        val out = ArrayList<FPart>()
+        fun bar(a: P, b: P, half: Double, z0: Double, z1: Double, col: Int) {
+            val d = (b - a).norm(); val n = d.left() * half
+            out += FPart(listOf(a + n, b + n, b - n, a - n), z0, z1, col)
+        }
+        val da = (pb - pa).norm(); val len = (pb - pa).len
+        when (kind) {
+            GateKind.SECTIONAL -> {
+                // a garage door: panels one over another with grooves between
+                bar(pa, pb, 20.0, 0.0, gh, 0xE7E5E0)
+                var z = gh / 4
+                while (z < gh - 50) { bar(pa, pb, 24.0, z - 8, z + 8, 0xB9B6B0); z += gh / 4 }
             }
-            if (g.kind == GateKind.SLIDING) bar(pa, pb + da * (pb - pa).len, 30.0, 0.0, 40.0, 0x55585E)
+            GateKind.ROLLER -> {
+                bar(pa, pb, 15.0, 0.0, gh, 0xC9CCCF)
+                var z = 60.0
+                while (z < gh) { bar(pa, pb, 18.0, z, z + 6, 0x9A9EA3); z += 80 }
+                bar(pa - da * 40.0, pb + da * 40.0, 140.0, gh, gh + 260, 0xB9BCC0)   // the box it rolls into
+            }
+            else -> {
+                val leaves = when (kind) {
+                    GateKind.SWING -> listOf(pa + da * 70.0 to (pa + pb) * 0.5 - da * 10.0, (pa + pb) * 0.5 + da * 10.0 to pb - da * 70.0)
+                    else -> listOf(pa + da * 70.0 to pb - da * 70.0)
+                }
+                for ((la, lb) in leaves) {
+                    val ld = (lb - la).norm(); val ll = (lb - la).len
+                    bar(la, lb, 20.0, 80.0, 140.0, GATE); bar(la, lb, 20.0, gh - 60, gh, GATE)
+                    bar(la, la + ld * 50.0, 20.0, 80.0, gh, GATE); bar(lb - ld * 50.0, lb, 20.0, 80.0, gh, GATE)
+                    // a sheet in the lower part, bars above it
+                    bar(la, lb, 5.0, 140.0, gh * 0.55, GATE_SHEET)
+                    var x = 120.0
+                    while (x < ll - 60) { bar(la + ld * (x - 10), la + ld * (x + 10), 10.0, gh * 0.55, gh - 60, GATE); x += 120 }
+                }
+                if (kind == GateKind.SLIDING) bar(pa, pb + da * len, 30.0, 0.0, 40.0, 0x55585E)
+            }
         }
         return out
     }
