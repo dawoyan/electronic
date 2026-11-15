@@ -967,6 +967,18 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 }
                                 if (roofGrab != null) target = Sel.FenceSel(f.id)
                             }
+                            // a selected road: like a fence, drag a turn, a side's middle to add a turn, or the road to move it all
+                            if (roofGrab == null) (ed.sel as? Sel.RoadSel)?.let { rs -> before.roads.firstOrNull { it.id == rs.id } }?.let { r ->
+                                val w0 = ed.toWorld(start)
+                                val near = Fences.handles(roadLine(r)).withIndex().minByOrNull { (it.value - w0).len }
+                                val pts = r.points.map { P(it.x.toDouble(), it.y.toDouble()) }
+                                roofGrab = when {
+                                    near != null && (near.value - w0).len <= nodeR * 1.6 / ed.scale -> near.index
+                                    (1 until pts.size).any { Geo.distToSegment(w0, pts[it - 1], pts[it]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) } -> -1
+                                    else -> null
+                                }
+                                if (roofGrab != null) target = Sel.RoadSel(r.id)
+                            }
                             // a selected feed cable: drag a turn or a run's middle, like a drawn cable
                             if (roofGrab == null) (ed.sel as? Sel.FeedSel)?.let { fs -> vm.root?.let { Feeds.of(it, fs.toFloor, fs.toId) } }?.let { f ->
                                 val w0 = ed.toWorld(start)
@@ -1035,6 +1047,10 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                         // a turn keeps straight with its neighbours when nearly so
                                         val nb = if (grab >= 0 && grab < f.points.size) listOfNotNull(f.points.getOrNull(grab - 1), f.points.getOrNull(grab + 1)).map { P(it.x.toDouble(), it.y.toDouble()) } else emptyList()
                                         vm.preview(PlanOps.updateFence(before, Fences.drag(f, grab, if (nb.isEmpty()) q else align(q, nb), dx, dy))); changed = true }
+                                    is Sel.RoadSel -> before.roads.firstOrNull { it.id == t.id }?.let { r ->
+                                        val q = snap(before, w).first
+                                        val nb = if (grab >= 0 && grab < r.points.size) listOfNotNull(r.points.getOrNull(grab - 1), r.points.getOrNull(grab + 1)).map { P(it.x.toDouble(), it.y.toDouble()) } else emptyList()
+                                        vm.preview(PlanOps.updateRoad(before, r.copy(points = Fences.drag(roadLine(r), grab, if (nb.isEmpty()) q else align(q, nb), dx, dy).points))); changed = true }
                                     is Sel.FeedSel -> houseBefore?.let { hb -> Feeds.of(hb, t.toFloor, t.toId)?.let { f ->
                                         val np = Lines.drag(f.path, grab, snap(before, w).first, fixedEnds = true)
                                         vm.previewHouse(Feeds.setBoard(hb, t.toFloor, t.toId) { it.copy(feedVia = Feeds.via(np)) }); changed = true } }
@@ -1792,6 +1808,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
             if (on) for ((i, hp) in Fences.handles(f).withIndex()) {
                 val q = ed.toScreen(hp); val big = i < f.points.size
+                drawCircle(Color.White, if (big) 8.dp.toPx() else 5.dp.toPx(), q)
+                drawCircle(accent, if (big) 8.dp.toPx() else 5.dp.toPx(), q, style = Stroke(2.5.dp.toPx()))
+            }
+        }
+        (sel as? Sel.RoadSel)?.let { rs -> plan.roads.firstOrNull { it.id == rs.id } }?.let { r ->
+            for ((i, hp) in Fences.handles(roadLine(r)).withIndex()) {
+                val q = ed.toScreen(hp); val big = i < r.points.size
                 drawCircle(Color.White, if (big) 8.dp.toPx() else 5.dp.toPx(), q)
                 drawCircle(accent, if (big) 8.dp.toPx() else 5.dp.toPx(), q, style = Stroke(2.5.dp.toPx()))
             }
@@ -4254,3 +4277,6 @@ private fun DrawScope.gateSymbol(ed: EditorState, pa: P, pb: P, n: P, kind: Gate
         }
     }
 }
+
+/** A road's centre line as a fence's, to use the fence's handles and dragging for its turns. */
+private fun roadLine(r: Road) = com.dawoyan.roomik.core.Fence(r.id, FenceKind.PICKET, r.points)

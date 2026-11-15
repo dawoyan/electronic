@@ -467,6 +467,10 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        // a new GL context: textures and programs of the old one are gone, and their numbers may now be others' (the shadow map)
+        for (i in 0 until 4) photoTex[i] = 0
+        photoProgram = 0
+        photosChanged = true
         buffer = ByteBuffer.allocateDirect(mesh.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(mesh.data); position(0) }
         program = program(VS, FS)
         shadowProgram = program(SHADOW_VS, SHADOW_FS)
