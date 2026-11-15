@@ -217,13 +217,14 @@ class Mesh(
                 // does a roof come down lower than this wall's top somewhere along it?
                 val capped = roofCaps.isNotEmpty() && (0..20).any { k -> cap(s.a + (s.b - s.a) * (k / 20.0)) < h }
                 // clad with stone: its outside faces (both, when it has none: a stone wall inside, or standing alone)
-                val facing = s.wall.facing
-                val leftOut = roomAt(m + n * (ht + 80)) < 0; val rightOut = roomAt(m - n * (ht + 80)) < 0
-                val cladAll = facing != null && leftOut == rightOut
-                val faceCol = facing?.let { if (it.pattern == Pattern.SMOOTH || it.stone == Stone.PLASTER) it.color else Facings.mortar(it) }
+                val (fL, fR) = Facings.sides(plan, s.wall, rooms)
+                fun baseCol(f: Facing) = if (f.pattern == Pattern.SMOOTH || f.stone == Stone.PLASTER) f.color else Facings.mortar(f)
                 fun face(p: P, q: P, y0: Float, y1: Float) {
                     val look = roomAt((p + q) * 0.5 + (q - p).norm().left() * -60.0)
-                    val col = if (red) 0xE0565B else if (faceCol != null && (cladAll || look < 0)) faceCol else if (look < 0) outside else side
+                    // a long face takes its side's stone; an end or a reveal the outside one's
+                    val along = dot((q - p).norm().left() * -1.0, n)
+                    val f = when { along > 0.7 -> fL; along < -0.7 -> fR; look < 0 -> fL ?: fR; else -> null }
+                    val col = if (red) 0xE0565B else if (f != null) baseCol(f) else if (look < 0) outside else side
                     if (!capped) { quad(p, q, y0, y1, col, lookRoom = true); return }
                     val tp = minOf(y1, cap(p)); val tq = minOf(y1, cap(q))
                     quadS(p, q, minOf(y0, tp), tp, minOf(y0, tq), tq, col, lookRoom = true)
@@ -272,10 +273,10 @@ class Mesh(
                 }
                 solid(cur, Sec(s.bL, s.b, s.bR), 0f, h, top)
                 // the stones on the clad faces, 3 mm proud of them, with the doors, windows and crops left open
-                if (facing != null && !red) {
+                if ((fL != null || fR != null) && !red) {
                     val holes = all.map { c -> doubleArrayOf(c.t0, c.t1, c.opening.sill.toDouble(), (c.opening.sill + c.opening.height).toDouble()) }
                     for (left in listOf(true, false)) {
-                        if (!(cladAll || (if (left) leftOut else rightOut))) continue
+                        val facing = (if (left) fL else fR) ?: continue
                         val e0 = if (left) s.aL else s.aR; val e1 = if (left) s.bL else s.bR
                         val tA = dot(e0 - s.a, d); val tB = dot(e1 - s.a, d)
                         val off = (if (left) n else n * -1.0) * (ht + 3)

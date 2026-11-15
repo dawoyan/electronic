@@ -1449,14 +1449,21 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 drawPath(path(listOf(s.b, s.bR, s.b - d * l - n, s.b - d * l + n, s.bL)), ink)
             }
             if (s.wall.id in clashing) drawPath(path(s.outline), Color(0xFFE0353B).copy(alpha = blink))
+            if (on && sel is Sel.WallSel) {
+                // its two sides, to put a stone on one of them
+                val d = (s.b - s.a).norm(); val off = d.left() * (s.wall.thickness / 2.0 + 26.dp.toPx() / ed.scale)
+                val st = TextStyle(fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                label(tm, "L", ed.toScreen(s.mid + off), st, accent)
+                label(tm, "R", ed.toScreen(s.mid - off), st, accent)
+            }
             // clad with stone: a band of its colour along the clad face(s)
-            s.wall.facing?.let { f ->
-                val d = (s.b - s.a).norm(); val m = s.mid; val reach = d.left() * (s.wall.thickness / 2.0 + 80)
-                val lOut = rooms.none { Geo.inside(m + reach, it.polygon) }; val rOut = rooms.none { Geo.inside(m - reach, it.polygon) }
-                val band = Color(0xFF000000 or f.color.toLong())
+            val (fL, fR) = Facings.sides(plan, s.wall, rooms)
+            if (fL != null || fR != null) {
+                val d = (s.b - s.a).norm()
                 val bw = maxOf(4.dp.toPx(), 60f * ed.scale)
-                for ((out, e0, e1, side) in listOf(Quad(lOut, s.aL, s.bL, 1.0), Quad(rOut, s.aR, s.bR, -1.0)))
-                    if (out || lOut == rOut) {
+                for ((f, e0, e1, side) in listOf(Quad(fL, s.aL, s.bL, 1.0), Quad(fR, s.aR, s.bR, -1.0)))
+                    if (f != null) {
+                        val band = Color(0xFF000000 or f.color.toLong())
                         // just outside the face, so the wall itself stays as it is
                         val o = d.left() * (side * bw / 2 / ed.scale)
                         val p0 = ed.toScreen(e0 + o); val p1 = ed.toScreen(e1 + o)
@@ -2307,9 +2314,13 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
         }
     }
     facingFor?.let { ids ->
-        FacingDialog(plan.walls.firstOrNull { it.id in ids && it.facing != null }?.facing, allowNone = true, onDismiss = { facingFor = null }) { f ->
+        val ws = plan.walls.filter { it.id in ids }
+        val sides = if (ws.size == 1) listOf(Facings.Side.OUTSIDE, Facings.Side.LEFT, Facings.Side.RIGHT, Facings.Side.BOTH)
+            else listOf(Facings.Side.OUTSIDE, Facings.Side.INSIDE, Facings.Side.BOTH)
+        FacingDialog(null, allowNone = true, sides = sides,
+            current = { side -> ws.firstNotNullOfOrNull { Facings.current(plan, it, rooms, side) } }, onDismiss = { facingFor = null }) { side, f ->
             facingFor = null
-            vm.commit(PlanOps.editWalls(plan, ids) { it.copy(facing = f) })
+            vm.commit(PlanOps.editWalls(plan, ids) { Facings.put(plan, it, rooms, side, f) })
         }
     }
     val corner = (sel as? Sel.Corner)?.let { plan.node(it.id) }
@@ -2763,7 +2774,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         Text(num(manyWalls.sumOf { plan.length(it) } / 1000, 2) + " " + stringResource(R.string.m), style = MaterialTheme.typography.bodySmall)
                     }
                     val th = manyWalls.map { it.thickness }.distinct(); val hs = manyWalls.map { plan.heightOf(it) }.distinct()
-                    val fs = manyWalls.map { it.facing }.distinct()
+                    val fs = manyWalls.map { w -> Facings.sides(plan, w, rooms).let { it.first ?: it.second } }.distinct()
                     PropsRow(Modifier) {
                         FacingChip(fs.singleOrNull(), mixed = fs.size > 1) { facingFor = ids }
                         AssistChip(onClick = { widthFor = ids }, label = { Text("↔ " + (th.singleOrNull()?.let { cm(it.toDouble()) } ?: "…")) })
@@ -2785,7 +2796,8 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     }
                     PropsRow(Modifier.padding(start = 6.dp)) {
                         AssistChip(onClick = { widthFor = setOf(wall.id) }, label = { Text("↔ " + cm(wall.thickness.toDouble())) })
-                        FacingChip(wall.facing) { facingFor = setOf(wall.id) }
+                        val (wl, wr) = Facings.sides(plan, wall, rooms)
+                        FacingChip(wl ?: wr, mixed = wl != null && wr != null && wl != wr) { facingFor = setOf(wall.id) }
                         WallPickChips(ed, plan, setOf(wall.id))
                         for (t in listOf(100, 200, 300)) FilterChip(wall.thickness == t, onClick = { vm.commit(PlanOps.setThickness(plan, wall.id, t)) }, label = { Text("${t / 10}") })
                     }
@@ -2954,7 +2966,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         Spacer(Modifier.width(4.dp)); FacingChip(f) { facingFence = true }
                         if (fence.kind == FenceKind.STONE) AssistChip(onClick = { fenceWidth = true }, label = { Text("↔ " + cm(fence.thickness.toDouble())) }, modifier = Modifier.padding(start = 4.dp))
                     }
-                    if (facingFence) FacingDialog(Fences.facingOf(fence), allowNone = false, onDismiss = { facingFence = false }) { f ->
+                    if (facingFence) FacingDialog(Fences.facingOf(fence), allowNone = false, onDismiss = { facingFence = false }) { _, f ->
                         facingFence = false
                         vm.commit(PlanOps.updateFence(plan, fence.copy(facing = f)))
                     }
@@ -3670,7 +3682,7 @@ private fun LabelsChip(vm: AppViewModel) {
 @Composable
 private fun RowScope.PropsRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Row(modifier.weight(1f).hScroll(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+    Row(modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
     IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.more)) }
     if (open) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { open = false }) {
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 32.dp),

@@ -426,4 +426,9 @@
     <string name="colour">Գույն</string>
     <string name="facades">Ճակատներ և քար</string>
     <string name="facade_note">%1$s մ² · մոտ %2$d բլոկ 10 %% պաշարով</string>
+    <string name="side_outside">Դրսից</string>
+    <string name="side_inside">Ներսից</string>
+    <string name="side_left">L կողմ</string>
+    <string name="side_right">R կողմ</string>
+    <string name="side_both">Երկու կողմից</string>
 </resources>

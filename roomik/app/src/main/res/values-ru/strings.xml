@@ -426,4 +426,9 @@
     <string name="colour">Цвет</string>
     <string name="facades">Фасады и камень</string>
     <string name="facade_note">%1$s м² · около %2$d блоков с запасом 10 %%</string>
+    <string name="side_outside">Снаружи</string>
+    <string name="side_inside">Внутри</string>
+    <string name="side_left">Сторона L</string>
+    <string name="side_right">Сторона R</string>
+    <string name="side_both">Обе стороны</string>
 </resources>

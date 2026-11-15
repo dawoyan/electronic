@@ -60,14 +60,27 @@ fun FacingSample(f: Facing, modifier: Modifier) {
 /** Choose a wall's or fence's stone: a known one (tuf pink, basalt black…), or any stone, colour and way of laying. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FacingDialog(initial: Facing?, allowNone: Boolean, onDismiss: () -> Unit, onOk: (Facing?) -> Unit) {
+fun FacingDialog(
+    initial: Facing?, allowNone: Boolean, onDismiss: () -> Unit,
+    /** Which faces it can go on (walls); empty: one choice (fences). */
+    sides: List<Facings.Side> = emptyList(),
+    /** What is on those faces now. */
+    current: (Facings.Side) -> Facing? = { null },
+    onOk: (Facings.Side, Facing?) -> Unit,
+) {
     val lang = language()
-    var f by remember { mutableStateOf(initial ?: Facings.presets[1].facing) }
+    var side by remember { mutableStateOf(sides.firstOrNull() ?: Facings.Side.OUTSIDE) }
+    var f by remember { mutableStateOf(initial ?: current(side) ?: Facings.presets[1].facing) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.facing)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (sides.isNotEmpty()) FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (sd in sides) FilterChip(side == sd, onClick = { side = sd; current(sd)?.let { f = it } }, label = { Text(stringResource(when (sd) {
+                        Facings.Side.OUTSIDE -> R.string.side_outside; Facings.Side.INSIDE -> R.string.side_inside
+                        Facings.Side.LEFT -> R.string.side_left; Facings.Side.RIGHT -> R.string.side_right; Facings.Side.BOTH -> R.string.side_both })) })
+                }
                 FacingSample(f, Modifier.fillMaxWidth().aspectRatio(2f).border(1.dp, Color(0x33000000)))
                 Text(Facings.name(f, lang), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall)
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -94,9 +107,9 @@ fun FacingDialog(initial: Facing?, allowNone: Boolean, onDismiss: () -> Unit, on
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onOk(f) }) { Text(stringResource(R.string.ok)) } },
+        confirmButton = { TextButton(onClick = { onOk(side, f) }) { Text(stringResource(R.string.ok)) } },
         dismissButton = {
-            if (allowNone) TextButton(onClick = { onOk(null) }) { Text(stringResource(R.string.none)) }
+            if (allowNone) TextButton(onClick = { onOk(side, null) }) { Text(stringResource(R.string.none)) }
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         },
     )

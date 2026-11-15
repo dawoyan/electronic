@@ -426,4 +426,9 @@
     <string name="colour">Colour</string>
     <string name="facades">Facades and stone</string>
     <string name="facade_note">%1$s m² · about %2$d blocks with 10 %% spare</string>
+    <string name="side_outside">Outside</string>
+    <string name="side_inside">Inside</string>
+    <string name="side_left">L side</string>
+    <string name="side_right">R side</string>
+    <string name="side_both">Both sides</string>
 </resources>

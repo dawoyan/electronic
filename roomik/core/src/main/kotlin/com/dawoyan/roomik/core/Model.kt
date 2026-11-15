@@ -15,7 +15,13 @@ data class Wall(
     val height: Int? = null,
     /** What its outside face is clad with (tuf, travertine, basalt…); null: plain plaster. */
     val facing: Facing? = null,
-)
+    /** Set side by side instead (left and right looking from corner [a] to [b]); when either is set, [facing] is not used. */
+    val left: Facing? = null,
+    val right: Facing? = null,
+) {
+    /** The same wall run the other way (b to a): its sides swap. */
+    fun flipped(): Wall = copy(a = b, b = a, left = right, right = left)
+}
 
 /**
  * What the user said about a room. Rooms themselves are derived from the walls ([Rooms.detect]); this is tied to one

@@ -126,13 +126,50 @@ object Facings {
         return cur
     }
 
-    /** How many of wall [w]'s two long faces are clad: those to the outside, or both when it has none (or two). */
-    fun cladSides(plan: Plan, w: Wall, rooms: List<Room>): Int {
-        val a = plan.pos(w.a) ?: return 0; val b = plan.pos(w.b) ?: return 0
-        if ((b - a).len < 1) return 0
+    /** Which of wall [w]'s long sides look outside (no closed room there): left, right (from corner a to b). */
+    fun outsides(plan: Plan, w: Wall, rooms: List<Room>): Pair<Boolean, Boolean> {
+        val a = plan.pos(w.a) ?: return false to false; val b = plan.pos(w.b) ?: return false to false
+        if ((b - a).len < 1) return false to false
         val m = (a + b) * 0.5; val n = (b - a).norm().left() * (w.thickness / 2.0 + 80)
-        val l = rooms.none { Geo.inside(m + n, it.polygon) }; val r = rooms.none { Geo.inside(m - n, it.polygon) }
-        return if (l == r) 2 else 1
+        return rooms.none { Geo.inside(m + n, it.polygon) } to rooms.none { Geo.inside(m - n, it.polygon) }
+    }
+
+    /** How many of [w]'s long faces look outside. */
+    fun cladSides(plan: Plan, w: Wall, rooms: List<Room>): Int = outsides(plan, w, rooms).let { (l, r) -> (if (l) 1 else 0) + (if (r) 1 else 0) }
+
+    /**
+     * What [w]'s left and right faces are clad with: as set side by side, else its [Wall.facing] on the outside faces
+     * (both, when it has no outside or two).
+     */
+    fun sides(plan: Plan, w: Wall, rooms: List<Room>): Pair<Facing?, Facing?> {
+        if (w.left != null || w.right != null) return w.left to w.right
+        val f = w.facing ?: return null to null
+        val (l, r) = outsides(plan, w, rooms)
+        return (if (l || l == r) f else null) to (if (r || l == r) f else null)
+    }
+
+    /** Which faces of a wall a stone is put on. */
+    enum class Side { OUTSIDE, INSIDE, LEFT, RIGHT, BOTH }
+
+    /** [w] with [f] put on its faces [side] (null: plain), the other faces kept as they are. */
+    fun put(plan: Plan, w: Wall, rooms: List<Room>, side: Side, f: Facing?): Wall {
+        if (side == Side.OUTSIDE) return w.copy(facing = f, left = null, right = null)
+        val (l, r) = sides(plan, w, rooms)
+        val (lo, ro) = outsides(plan, w, rooms)
+        val inL = !lo; val inR = !ro
+        val nl = when (side) { Side.LEFT, Side.BOTH -> f; Side.INSIDE -> if (inL || (!inL && !inR)) f else l; else -> l }
+        val nr = when (side) { Side.RIGHT, Side.BOTH -> f; Side.INSIDE -> if (inR || (!inL && !inR)) f else r; else -> r }
+        return w.copy(facing = null, left = nl, right = nr)
+    }
+
+    /** What [w] has on its faces [side], to start the choice from. */
+    fun current(plan: Plan, w: Wall, rooms: List<Room>, side: Side): Facing? {
+        val (l, r) = sides(plan, w, rooms); val (lo, ro) = outsides(plan, w, rooms)
+        return when (side) {
+            Side.LEFT -> l; Side.RIGHT -> r; Side.BOTH -> l ?: r
+            Side.OUTSIDE -> w.facing ?: (if (lo) l else null) ?: (if (ro) r else null)
+            Side.INSIDE -> (if (!lo) l else null) ?: (if (!ro) r else null)
+        }
     }
 
     /** m² of each stone over the whole house: clad wall faces less their doors and windows, stone fences both sides. */
@@ -142,11 +179,10 @@ object Facings {
             val rooms = Rooms.detect(plan)
             val cuts = Interior.openings(plan)
             for (w in plan.walls) {
-                val f = w.facing ?: continue
-                val sides = cladSides(plan, w, rooms)
+                val (l, r) = sides(plan, w, rooms)
                 val holes = cuts[w.id].orEmpty().sumOf { (it.t1 - it.t0) * minOf(it.opening.height, plan.heightOf(w) - it.opening.sill).coerceAtLeast(0) }
-                val mm2 = (plan.length(w) * plan.heightOf(w) - holes).coerceAtLeast(0.0) * sides
-                out[f] = (out[f] ?: 0.0) + mm2 / 1e6
+                val mm2 = (plan.length(w) * plan.heightOf(w) - holes).coerceAtLeast(0.0)
+                for (f in listOfNotNull(l, r)) out[f] = (out[f] ?: 0.0) + mm2 / 1e6
             }
             for (fe in plan.fences) {
                 val f = Fences.facingOf(fe) ?: continue

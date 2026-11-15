@@ -153,10 +153,13 @@ object Arrange {
             val c = p.pos(id) ?: continue
             val o1 = (if (w1.a == id) w1.b else w1.a); val o2 = (if (w2.a == id) w2.b else w2.a)
             if (o1 == o2) continue
+            // both run o1 → id → o2: their sides must match to be one wall
+            val r1 = if (w1.a == id) w1.flipped() else w1; val r2 = if (w2.b == id) w2.flipped() else w2
+            if (r1.left != r2.left || r1.right != r2.right) continue
             val a = p.pos(o1) ?: continue; val b = p.pos(o2) ?: continue
             // straight: the corner is within 15 mm of the line through the other two, between them
             if (Geo.distToSegment(c, a, b) > 15) continue
-            p = p.copy(nodes = p.nodes.filter { it.id != id }, walls = p.walls.filter { it.id != w1.id && it.id != w2.id } + w1.copy(a = o1, b = o2))
+            p = p.copy(nodes = p.nodes.filter { it.id != id }, walls = p.walls.filter { it.id != w1.id && it.id != w2.id } + r1.copy(a = o1, b = o2))
             gone++
         }
         return (if (gone > 0) PlanOps.finish(p) else p) to gone
