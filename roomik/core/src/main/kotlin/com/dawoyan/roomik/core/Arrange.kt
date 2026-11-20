@@ -9,6 +9,8 @@ import kotlin.math.roundToInt
 object Arrange {
     /** Where to line things up: the left or top edge, the middle, the right or bottom edge. */
     enum class Align { MIN, MID, MAX, OLDEST }
+    /** Coordinate to line up.  Null retains the convenient row/column auto choice. */
+    enum class Axis { X, Y }
 
     fun nodesIn(plan: Plan, a: P, b: P): Set<Int> = plan.nodes.filter { inside(P(it.x.toDouble(), it.y.toDouble()), a, b) }.map { it.id }.toSet()
     fun pillarsIn(plan: Plan, a: P, b: P): Set<Int> = plan.pillars.filter { inside(P(it.x.toDouble(), it.y.toDouble()), a, b) }.map { it.id }.toSet()
@@ -24,11 +26,12 @@ object Arrange {
     }
 
     /** New x (column) or y (row) for each of [pos] by id: lined up as [how] says. */
-    private fun aligned(pos: Map<Int, P>, how: Align): Map<Int, P> {
+    private fun aligned(pos: Map<Int, P>, how: Align, axis: Axis? = null): Map<Int, P> {
         if (pos.size < 2) return pos
-        val row = isRow(pos.values.toList())
-        val t = target(pos.entries.sortedBy { it.key }.map { (if (row) it.value.y else it.value.x).roundToInt() }, how).toDouble()
-        return pos.mapValues { (_, p) -> if (row) P(p.x, t) else P(t, p.y) }
+        // A row normally aligns vertically; explicit controls may instead align its left/centre/right edge.
+        val alignX = axis == Axis.X || (axis == null && !isRow(pos.values.toList()))
+        val t = target(pos.entries.sortedBy { it.key }.map { (if (alignX) it.value.x else it.value.y).roundToInt() }, how).toDouble()
+        return pos.mapValues { (_, p) -> if (alignX) P(t, p.y) else P(p.x, t) }
     }
 
     /** Spaced evenly along the row or column, the first and last staying where they are. */
@@ -72,7 +75,7 @@ object Arrange {
     private fun pointPos(plan: Plan, ids: Set<Int>) = plan.points.filter { it.id in ids }.associate { it.id to P(it.x.toDouble(), it.y.toDouble()) }
     /** Electric points moved to [to]; those on walls stay on the nearest wall. */
     private fun setPoints(plan: Plan, to: Map<Int, P>): Plan { var p = plan; for ((id, q) in to) p = PlanOps.movePoint(p, id, q, 400.0); return p }
-    fun alignPoints(plan: Plan, ids: Set<Int>, how: Align) = setPoints(plan, aligned(pointPos(plan, ids), how))
+    fun alignPoints(plan: Plan, ids: Set<Int>, how: Align, axis: Axis? = null) = setPoints(plan, aligned(pointPos(plan, ids), how, axis))
     fun spacePoints(plan: Plan, ids: Set<Int>) = setPoints(plan, spaced(pointPos(plan, ids)))
     fun movePoints(plan: Plan, ids: Set<Int>, dx: Int, dy: Int) = setPoints(plan, pointPos(plan, ids).mapValues { it.value + P(dx.toDouble(), dy.toDouble()) })
     fun pointsBounds(plan: Plan, ids: Set<Int>): Pair<P, P>? = pointPos(plan, ids).values.takeIf { it.isNotEmpty() }?.let { v ->
@@ -82,14 +85,14 @@ object Arrange {
      * Corners and pillars picked on several levels of the house ([picks]: level → corner ids and pillar ids) lined up
      * together: one row or column for them all, the line taken from all of them, each level changed in place.
      */
-    fun alignAcross(root: Plan, picks: Map<Int, Pair<Set<Int>, Set<Int>>>, how: Align): Plan {
+    fun alignAcross(root: Plan, picks: Map<Int, Pair<Set<Int>, Set<Int>>>, how: Align, axis: Axis? = null): Plan {
         // oldest: of the lowest level, the one made first there
         val all = picks.toSortedMap().flatMap { (f, s) -> val fl = root.floor(f)
             nodePos(fl, s.first).entries.sortedBy { it.key }.map { it.value } + pillarPos(fl, s.second).entries.sortedBy { it.key }.map { it.value } }
         if (all.size < 2) return root
-        val row = isRow(all)
-        val t = target(all.map { (if (row) it.y else it.x).roundToInt() }, how).toDouble()
-        fun put(m: Map<Int, P>) = m.mapValues { (_, p) -> if (row) P(p.x, t) else P(t, p.y) }
+        val alignX = axis == Axis.X || (axis == null && !isRow(all))
+        val t = target(all.map { (if (alignX) it.x else it.y).roundToInt() }, how).toDouble()
+        fun put(m: Map<Int, P>) = m.mapValues { (_, p) -> if (alignX) P(t, p.y) else P(p.x, t) }
         var r = root
         for ((f, s) in picks) {
             var fl = r.floor(f)
@@ -123,8 +126,8 @@ object Arrange {
     fun isRowAcross(root: Plan, picks: Map<Int, Pair<Set<Int>, Set<Int>>>): Boolean =
         isRow(picks.flatMap { (f, s) -> val fl = root.floor(f); nodePos(fl, s.first).values + pillarPos(fl, s.second).values })
 
-    fun alignNodes(plan: Plan, ids: Set<Int>, how: Align) = setNodes(plan, aligned(nodePos(plan, ids), how))
-    fun alignPillars(plan: Plan, ids: Set<Int>, how: Align) = setPillars(plan, aligned(pillarPos(plan, ids), how))
+    fun alignNodes(plan: Plan, ids: Set<Int>, how: Align, axis: Axis? = null) = setNodes(plan, aligned(nodePos(plan, ids), how, axis))
+    fun alignPillars(plan: Plan, ids: Set<Int>, how: Align, axis: Axis? = null) = setPillars(plan, aligned(pillarPos(plan, ids), how, axis))
     fun spaceNodes(plan: Plan, ids: Set<Int>) = setNodes(plan, spaced(nodePos(plan, ids)))
     fun spacePillars(plan: Plan, ids: Set<Int>) = setPillars(plan, spaced(pillarPos(plan, ids)))
 

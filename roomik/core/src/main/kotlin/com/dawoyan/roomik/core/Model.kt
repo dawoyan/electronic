@@ -38,6 +38,10 @@ data class RoomInfo(
 /** Electrical points on the plan. Sockets and switches sit on a wall; lamps hang from the ceiling. */
 @Serializable
 enum class PointKind { SOCKET, SWITCH, LAMP, BOARD, APPLIANCE,
+    /** Low-current / communications board: router, patch panel, alarm and intercom feeds. */
+    LOW_CURRENT_BOARD,
+    /** Communications junction / termination box, normally installed on a wall. */
+    LOW_CURRENT_BOX,
     /** A vertical channel for cables between floors; placed on every floor at the same spot. */
     RISER,
     /** A junction box (распаечная коробка) where a cable branches: made by joining a cable onto another one. */
@@ -58,6 +62,8 @@ data class ElPoint(
     val count: Int = 1, val height: Int = 300, val watts: Int = 10,
     /** For a lamp: the switch that controls it. */
     val switchId: Int? = null,
+    /** A device explicitly chosen as this load's electrical source; unlike [board], it keeps the actual upstream device. */
+    val sourceId: Int? = null,
     /** For a switch: the other switch of a two-way pair (проходной), controlling the same lamps from another place. */
     val pairId: Int? = null,
     /** For an appliance outlet: what it feeds and its power; [ownLine] gives it a breaker of its own even when small. */
@@ -145,6 +151,27 @@ data class Pipe(
     val size: Int = 0,
     /** How many pipes or cables run here side by side. */
     val count: Int = 1,
+    /** Communication carried by a NETWORK run.  POWER is only used by cross-floor links. */
+    val cable: CommCable = CommCable.CAT6,
+)
+
+/** The communication inside a low-current cable. */
+@Serializable
+enum class CommCable { POWER, CAT5E, CAT6, CAT6A, FIBER, COAX, ALARM, INTERCOM }
+
+/** The surface used for the horizontal part of a cable travelling between floors. */
+@Serializable
+enum class CrossLevel { CEILING, FLOOR, WALL }
+
+/** A cable whose ends are on different floors.  Its horizontal route is stored on [fromFloor]. */
+@Serializable
+data class CrossCable(
+    val id: Int,
+    val fromFloor: Int, val fromId: Int,
+    val toFloor: Int, val toId: Int,
+    val cable: CommCable = CommCable.POWER,
+    val level: CrossLevel = CrossLevel.CEILING,
+    val via: List<Node> = emptyList(),
 )
 
 /** Usual sizes: pipe diameters in mm; for a network cable, its wires. */
@@ -283,11 +310,11 @@ data class Opening(
 
 /** What a road or path is made of, with its colour. */
 @Serializable
-enum class Surface(val color: Int) { ASPHALT(0x4A4D52), CONCRETE(0xB9B6AE), PAVERS(0xA87E66), GRAVEL(0xA79F90), DIRT(0x9C8668), GRASS_GRID(0x7E9A6A) }
+enum class Surface(val color: Int) { ASPHALT(0x4A4D52), CONCRETE(0xB9B6AE), PAVERS(0xA87E66), STONE(0x8A8580), GRAVEL(0xA79F90), DIRT(0x9C8668), GRASS(0x67A84D), GRASS_GRID(0x7E9A6A) }
 
 /** A road, drive or path on the ground: along [points] (plan mm), [width] mm wide, of [surface]. */
 @Serializable
-data class Road(val id: Int, val points: List<Node>, val width: Int = 3500, val surface: Surface = Surface.ASPHALT)
+data class Road(val id: Int, val points: List<Node>, val width: Int = 3500, val surface: Surface = Surface.ASPHALT, val closed: Boolean = false)
 
 /**
  * A place that is not a closed room: a garage drawn with open walls, a yard, a terrace. Points outside every closed room
@@ -358,7 +385,9 @@ data class Plan(
     val site: Plan? = null,
     /** 3D models brought in from Idea 3D (or any 3MF, STL, OBJ): a shed, a canopy, a pergola… standing on this level. */
     val models: List<Model3D> = emptyList(),
-    val schemaVersion: Int = 1,
+    /** Cross-floor power and low-current cables.  Kept only on the root plan. */
+    val crossCables: List<CrossCable> = emptyList(),
+    val schemaVersion: Int = 3,
 ) {
     fun node(id: Int): Node? = nodes.firstOrNull { it.id == id }
     fun wall(id: Int): Wall? = walls.firstOrNull { it.id == id }

@@ -11,12 +11,12 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Things built in the yard, made from a few sizes: canopies (навесы) most of all, and a gazebo, arch, swing, grill, tree. */
-enum class YardKind { CANOPY, GAZEBO, ARCH, SWING, BBQ, TREE,
+enum class YardKind { CANOPY, GAZEBO, ARCH, SWING, BBQ, GREEN_AREA, TREE,
     /** A tall narrow poplar; a cypress or thuja (a slim cone); a power pole with its cross-arm; a rock or boulder. */
     POPLAR, CYPRESS, POLE, ROCK }
 
 /** Things that grow or lie there, not built: nothing to buy for them. */
-val YardKind.natural: Boolean get() = this == YardKind.TREE || this == YardKind.POPLAR || this == YardKind.CYPRESS || this == YardKind.ROCK
+val YardKind.natural: Boolean get() = this == YardKind.GREEN_AREA || this == YardKind.TREE || this == YardKind.POPLAR || this == YardKind.CYPRESS || this == YardKind.ROCK
 
 /** A canopy's roof: one slope, two slopes (gable), or a curved vault. */
 enum class RoofShape { SLOPE, GABLE, ARCH }
@@ -123,6 +123,7 @@ object Yard {
         YardKind.ARCH -> arch(s, ru)
         YardKind.SWING -> swing(s, ru)
         YardKind.BBQ -> bbq(s, ru)
+        YardKind.GREEN_AREA -> greenArea(s, ru)
         YardKind.TREE -> tree(s, ru)
         YardKind.POPLAR -> poplar(s, ru)
         YardKind.CYPRESS -> cypress(s, ru)
@@ -189,6 +190,16 @@ object Yard {
         // a lumpy boulder sitting a little into the ground
         blob(stone, V(0.0, 0.0, 0.0), 6, 9, { t -> rx * Math.pow(sin(PI * t), 0.55) }, { t -> h - h * 1.1 * t }, 0.22, s.w.toLong() * 7 + s.d)
         return listOf(stone)
+    }
+
+    /** A low, softly raised lawn/planting bed.  It may be sized to any part of the plot. */
+    private fun greenArea(s: YardSpec, ru: Boolean): List<Part> {
+        val lawn = Part(t(ru, "Green area", "Зелёная зона"), 0x4F8A45)
+        val w = s.w.coerceAtLeast(300).toDouble() / 2
+        val d = s.d.coerceAtLeast(300).toDouble() / 2
+        lawn.box(listOf(V(-w, -d, -35.0), V(w, -d, -35.0), V(w, d, -35.0), V(-w, d, -35.0),
+            V(-w, -d, 0.0), V(w, -d, 0.0), V(w, d, 0.0), V(-w, d, 0.0)))
+        return listOf(lawn)
     }
 
     private fun t(ru: Boolean, en: String, r: String) = if (ru) r else en
@@ -400,6 +411,7 @@ object Yard {
         YardKind.ARCH -> YardSpec(kind, 1400, 600, 2000)
         YardKind.SWING -> YardSpec(kind, 2000, 1500, 2200)
         YardKind.BBQ -> YardSpec(kind, 1500, 700, 2200)
+        YardKind.GREEN_AREA -> YardSpec(kind, 4000, 3000, 300)
         YardKind.TREE -> YardSpec(kind, 3000, 3000, 5000)
         YardKind.POPLAR -> YardSpec(kind, 1600, 1600, 14000)
         YardKind.CYPRESS -> YardSpec(kind, 900, 900, 2500)

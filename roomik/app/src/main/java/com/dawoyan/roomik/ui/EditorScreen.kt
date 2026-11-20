@@ -61,6 +61,9 @@ import com.dawoyan.roomik.core.groundFloor
 import com.dawoyan.roomik.core.SITE
 import com.dawoyan.roomik.core.Pillars
 import com.dawoyan.roomik.core.Feeds
+import com.dawoyan.roomik.core.CrossCables
+import com.dawoyan.roomik.core.CommCable
+import com.dawoyan.roomik.core.CrossLevel
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.RadioButton
@@ -170,6 +173,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import com.dawoyan.roomik.core.RouteLevel
+import com.dawoyan.roomik.core.Route
 import com.dawoyan.roomik.core.Cables
 import com.dawoyan.roomik.core.Arrange
 import com.dawoyan.roomik.core.Circuits
@@ -183,6 +187,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.animation.core.animateFloat
@@ -204,7 +210,7 @@ import com.dawoyan.roomik.core.dot
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class Tool { SELECT, WALL, PILLAR, ROOM, DOOR, WINDOW, STAIRS, ROOF, PLATFORM, FENCE, PLACE, ELECTRIC, INTERIOR, SYSTEMS, GATE, ROAD }
+enum class Tool { SELECT, WALL, PILLAR, ROOM, DOOR, WINDOW, STAIRS, ROOF, PLATFORM, FENCE, PLACE, ELECTRIC, INTERIOR, YARD, SYSTEMS, GATE, ROAD }
 
 private val BUILD = setOf(Tool.WALL, Tool.PILLAR, Tool.ROOM, Tool.DOOR, Tool.WINDOW, Tool.STAIRS, Tool.ROOF, Tool.PLATFORM, Tool.FENCE, Tool.PLACE, Tool.GATE, Tool.ROAD)
 
@@ -229,6 +235,8 @@ sealed interface Sel {
     data class ModelSel(val id: Int) : Sel
     /** A feed cable between boards, known by the board it feeds ([toId] on level [toFloor]). */
     data class FeedSel(val toFloor: Int, val toId: Int) : Sel
+    /** A manually created cable travelling between two different floors. */
+    data class CrossCableSel(val id: Int) : Sel
     /** Wall corners or pillars picked with a rectangle. */
     data class GroupSel(
         val nodes: Set<Int>, val pillars: Set<Int>,
@@ -249,10 +257,29 @@ private const val GRID = 50.0
 
 class EditorState {
     var tool by mutableStateOf(Tool.WALL)
+    /**
+     * The menu open below: Walls (everything built), Electrics, Interior, Backyard or Systems. Opening it picks only its
+     * things ([Tool.SELECT] with [selectOnly] = this); a type from the row above adds new ones.
+     */
+    var category by mutableStateOf(Tool.WALL)
+    /** ✋ Select in the row: picked things can be moved and their handles dragged; else a drag only moves the plan. */
+    var moveMode by mutableStateOf(false)
+    /** Picking only, in the open menu: nothing being added, nothing moved by a drag. */
+    val pickOnly: Boolean get() = tool == Tool.SELECT && !moveMode
+    /** Neutral plan browsing: no bottom tool is selected and one finger pans instead of changing the drawing. */
+    var browse by mutableStateOf(false)
+    /** The road tool can draw an open route or a closed lawn/paving/gravel area. */
+    var roadArea by mutableStateOf(false)
+    /** Vertices selected on the currently picked green platform; tap handles to add/remove them. */
+    var yardPointIds by mutableStateOf<Set<Int>>(emptySet())
     /** With the Select tool: pick only things of this tool (roofs, walls, electrics…); null picks anything. */
     var selectOnly by mutableStateOf<Tool?>(Tool.WALL)
+    /** Electrical subtypes Select is allowed to hit; long-pressing Select edits this filter. */
+    var electricPickKinds by mutableStateOf(PointKind.entries.toSet())
+    var electricPickCables by mutableStateOf(true)
+    var electricPickDialog by mutableStateOf(false)
     /** What taps and drags may pick and change: the open tool's things, or with Select, [selectOnly]. */
-    val scope: Tool? get() = (if (tool == Tool.SELECT) selectOnly else tool)?.let { if (it == Tool.WINDOW || it == Tool.GATE) Tool.DOOR else it }
+    val scope: Tool? get() = if (browse) null else (if (tool == Tool.SELECT) selectOnly else tool)?.let { if (it == Tool.WINDOW || it == Tool.GATE) Tool.DOOR else it }
     /** A cable or pipe being drawn by finger (plan mm). */
     var stroke by mutableStateOf<List<P>?>(null)
     /** A short message to show once (a string resource). */
@@ -294,6 +321,11 @@ class EditorState {
     var cableMode by mutableStateOf(false)
     var routeFrom by mutableStateOf<Int?>(null)
     var routeVia by mutableStateOf<List<P>>(emptyList())
+    /** A selected cable is inspected first; its turns become draggable only after Edit (or a second tap). */
+    var editRouteId by mutableStateOf<Int?>(null)
+    /** Long-press a load, then tap its upstream device to rewire that load's incoming cable. */
+    var sourcePickFrom by mutableStateOf<Int?>(null)
+    var sourcePickTo by mutableStateOf<Int?>(null)
     var routeLevel by mutableStateOf(RouteLevel.CEILING)
     /** Cables being added or changed: the plan before, until the change is saved (✓) or cancelled (✕). */
     var cableBase by mutableStateOf<Plan?>(null)
@@ -332,6 +364,11 @@ class EditorState {
     var yardSetup by mutableStateOf<YardKind?>(null)
     /** A switch waiting for its two-way partner to be tapped. */
     var pairing by mutableStateOf<Int?>(null)
+    /** First endpoint of a power/low-current cable crossing to another floor. */
+    var crossFrom by mutableStateOf<Pair<Int, Int>?>(null)
+    var crossPickFloor by mutableStateOf(false)
+    var crossCable by mutableStateOf(CommCable.POWER)
+    var crossLevel by mutableStateOf(CrossLevel.CEILING)
     /** Where the finger is while putting a gate: a mark shows the spot on the fence. */
     var gateAim by mutableStateOf<P?>(null)
     /** Height new platforms get: the last one set. */
@@ -375,11 +412,24 @@ class EditorState {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(vm: AppViewModel) {
     val plan = vm.plan ?: return
-    val ed = remember(vm.root?.id) { EditorState().apply { if (plan.walls.isNotEmpty()) tool = Tool.SELECT } }
+    val ed = remember(vm.root?.id) { EditorState().apply {
+        // opens picking in the menu used last (nothing being added); an empty plan starts drawing walls
+        val last = vm.editorTool()?.let { n -> Tool.entries.firstOrNull { it.name == n } }
+        category = last?.takeIf { it != Tool.SELECT }?.let { categoryOf(it) } ?: Tool.WALL
+        if (plan.walls.isEmpty() && category == Tool.WALL) tool = Tool.WALL
+        else { tool = Tool.SELECT; selectOnly = category }
+    } }
+    LaunchedEffect(ed.tool, ed.category, ed.pointKind, ed.itemKind) { vm.saveEditorContext((if (ed.tool == Tool.SELECT) ed.category else ed.tool).name, ed.pointKind?.name, ed.itemKind) }
+    // a type chosen in the row while picking: from now on taps add that (the menu's own tool, as the row's chips expect)
+    LaunchedEffect(ed.pointKind, ed.cableMode, ed.itemKind, ed.yardKind, ed.systemMode, ed.roadArea) {
+        if (ed.tool != Tool.SELECT) return@LaunchedEffect
+        val adding = ed.pointKind != null || ed.cableMode || ed.itemKind != null || ed.yardKind != null || ed.systemMode.isNotEmpty() || (ed.category == Tool.YARD && ed.roadArea)
+        if (adding && ed.category != Tool.WALL) { ed.tool = ed.category; ed.moveMode = false; ed.sel = null }
+    }
     val rooms = remember(plan) { Rooms.detect(plan) }
     val exports = rememberExports(vm)
     // a 3D model arrived (from Idea 3D, or a file picked): put in the middle of the view, or replacing the one of its name
@@ -531,13 +581,24 @@ fun EditorScreen(vm: AppViewModel) {
         val id = vm.focusRoom ?: return@LaunchedEffect
         if (ed.size.width == 0) return@LaunchedEffect
         rooms.firstOrNull { it.info?.id == id }?.let { r ->
-            ed.tool = Tool.SELECT
-            ed.selectOnly = Tool.ROOM
+            ed.tool = Tool.SELECT; ed.category = Tool.WALL; ed.moveMode = false
+            ed.selectOnly = Tool.WALL
             ed.sel = Sel.RoomSel(r.anchor)
             ed.fitTo(r.polygon)
             ed.fitted = true
         }
         vm.focusRoom = null
+    }
+    /** A bottom menu opened (or tapped again): picking only its things, nothing being added. */
+    fun openCategory(cat: Tool) {
+        finishDrawing(vm, ed)
+        ed.browse = false
+        ed.category = cat; ed.tool = Tool.SELECT; ed.selectOnly = cat; ed.moveMode = false; ed.idle = false
+        ed.pointKind = null; ed.cableMode = false; ed.routeFrom = null; ed.routeVia = emptyList(); ed.linking = null
+        ed.itemKind = null; ed.yardKind = null; ed.systemMode = ""; ed.roadArea = false; ed.area = false; vm.assetToPlace = null
+        ed.sel = null; ed.lastTap = null
+        if (cat == Tool.YARD) { vm.selectFloor(SITE); ed.outdoor = true }
+        if (cat == Tool.INTERIOR) ed.outdoor = null
     }
 
     Scaffold(
@@ -557,6 +618,8 @@ fun EditorScreen(vm: AppViewModel) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.pdf)) }, onClick = { menu = false; exports.pdf() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.send_elektronik)) }, onClick = { menu = false; sendPick = true })
                             DropdownMenuItem(text = { Text(stringResource(R.string.export_3d)) }, onClick = { menu = false; exports.obj() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.export_for_ai)) }, onClick = { menu = false; exports.aiPlan() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.copy_diagnostics)) }, onClick = { menu = false; DebugLog.copyLastFiveMinutes(toastContext) })
                             DropdownMenuItem(text = { Text(stringResource(R.string.add_floor)) }, onClick = { menu = false; ed.sel = null; vm.addFloor() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.add_basement)) }, onClick = { menu = false; ed.sel = null; vm.addBasement() })
                             if (vm.floor != 0 && vm.floor != SITE) DropdownMenuItem(text = { Text(stringResource(R.string.delete_floor, floorName(vm.floor, vm.root))) }, onClick = { menu = false; ed.sel = null; vm.deleteFloor() })
@@ -568,11 +631,16 @@ fun EditorScreen(vm: AppViewModel) {
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(ed.tool == Tool.SELECT, { finishDrawing(vm, ed); if (ed.tool != Tool.SELECT) { ed.selectOnly = if (ed.tool == Tool.SELECT) Tool.WALL else ed.tool; ed.sel = null }; ed.cableMode = false; ed.routeFrom = null; ed.tool = Tool.SELECT; ed.linking = null }, { Icon(Icons.Default.TouchApp, null) }, label = { Text(stringResource(R.string.tool_select)) })
-                NavigationBarItem(ed.tool in BUILD, { finishDrawing(vm, ed); if (ed.tool !in BUILD) { ed.tool = Tool.WALL; ed.idle = true; ed.area = false }; ed.sel = null; ed.linking = null }, { Icon(Icons.Default.CropSquare, null) }, label = { Text(stringResource(R.string.tool_build)) })
-                NavigationBarItem(ed.tool == Tool.ELECTRIC, { finishDrawing(vm, ed); if (ed.tool != Tool.ELECTRIC) { ed.pointKind = null; ed.cableMode = false }; ed.tool = Tool.ELECTRIC; ed.sel = null }, { Icon(Icons.Default.ElectricalServices, null) }, label = { Text(stringResource(R.string.tool_electric), maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                NavigationBarItem(ed.tool == Tool.INTERIOR, { finishDrawing(vm, ed); if (ed.tool != Tool.INTERIOR) ed.itemKind = null; ed.tool = Tool.INTERIOR; ed.sel = null }, { Icon(Icons.Default.Chair, null) }, label = { Text(stringResource(R.string.tool_interior), maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                NavigationBarItem(ed.tool == Tool.SYSTEMS, { finishDrawing(vm, ed); if (ed.tool != Tool.SYSTEMS) ed.systemMode = ""; ed.tool = Tool.SYSTEMS; ed.sel = null }, { Icon(Icons.Default.Plumbing, null) }, label = { Text(stringResource(R.string.tool_systems), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                @Composable fun tab(cat: Tool, icon: @Composable () -> Unit, label: String) =
+                    NavigationBarItem(categoryOf(if (ed.tool == Tool.SELECT) ed.category else ed.tool) == cat, { openCategory(cat) }, icon,
+                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                tab(Tool.WALL, { Icon(Icons.Default.CropSquare, null) }, stringResource(R.string.tool_build))
+                // a long press on Electrics: which electric things a tap may pick
+                tab(Tool.ELECTRIC, { Box(Modifier.combinedClickable(onClick = { openCategory(Tool.ELECTRIC) }, onLongClick = { ed.electricPickDialog = true })) { Icon(Icons.Default.ElectricalServices, null) } },
+                    stringResource(R.string.tool_electric))
+                tab(Tool.INTERIOR, { Icon(Icons.Default.Chair, null) }, stringResource(R.string.tool_interior))
+                tab(Tool.YARD, { Text("🌿") }, stringResource(R.string.backyard))
+                tab(Tool.SYSTEMS, { Icon(Icons.Default.Plumbing, null) }, stringResource(R.string.tool_systems))
             }
         },
     ) { pad ->
@@ -642,6 +710,7 @@ fun EditorScreen(vm: AppViewModel) {
                 }
                 // What the tool does: shown when the ? in the corner is tapped.
                 val hint = stringResource(when {
+                    ed.pickOnly -> R.string.hint_pick
                     (ed.tool == Tool.SYSTEMS && ed.systemMode == "") || (ed.tool == Tool.ELECTRIC && !ed.cableMode && ed.pointKind == null) ||
                         (ed.tool == Tool.INTERIOR && ed.itemKind == null) || (ed.tool == Tool.WALL && ed.idle) -> R.string.hint_choose
                     ed.tool == Tool.SYSTEMS -> when (ed.systemMode) { "warm" -> R.string.hint_warm; "radiator" -> R.string.hint_radiator; else -> R.string.hint_pipe_1 }
@@ -695,6 +764,14 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
     }
     val offPillars = remember(plan.pillars, belowPillars) { Pillars.offBelow(plan.pillars, belowPillars) }
     val feeds = remember(vm.root) { vm.root?.let { Feeds.all(it) }.orEmpty() }
+    val crossCables = remember(vm.root) { vm.root?.crossCables.orEmpty() }
+    // A vertical riser is one column through the house.  Keep its mark visible even on a level where its endpoint
+    // cannot sit on a wall (an open garage, for example).
+    val riserColumns = remember(vm.root) { vm.root?.let { root ->
+        root.floorRange.flatMap { f -> root.floor(f).points.filter { it.kind == PointKind.RISER }.map { p -> P(p.x.toDouble(), p.y.toDouble()) } }
+            .groupBy { (it.x.roundToInt() / 50) to (it.y.roundToInt() / 50) }
+            .map { (_, ps) -> ps.first() to ps.size }
+    }.orEmpty() }
     val gridShown = vm.showPillarGrid || ed.scope == Tool.WALL || ed.scope == Tool.PILLAR || ed.tool == Tool.ROOM
     val cuts = remember(plan) { Interior.openings(plan) }
     val clashing = remember(plan) { Stairs.allClashes(plan) }
@@ -779,11 +856,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
              */
             fun hits(p: Plan, w: P, deep: Boolean = false): List<Sel> {
                 val sc = if (deep) null else ed.scope
-                fun ok(t: Tool) = sc == null || sc == t
+                // a menu open to pick in: all of its kinds of thing (Walls: walls, doors, roofs, fences, roads…)
+                val inCat = !deep && ed.tool == Tool.SELECT && ed.selectOnly == ed.category
+                fun ok(t: Tool) = sc == null || sc == t || (inCat && categoryOf(t) == ed.category)
                 val out = ArrayList<Sel>()
                 if (ok(Tool.WALL)) p.nodes.minByOrNull { (P(it.x.toDouble(), it.y.toDouble()) - w).len }
                     ?.takeIf { (P(it.x.toDouble(), it.y.toDouble()) - w).len <= nodeR / ed.scale }?.let { out += Sel.Corner(it.id) }
-                if (ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) Interior.place(p).minByOrNull { (symbolAt(it) - w).len }
+                if (ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) Interior.place(p).filter { it.point.kind in ed.electricPickKinds }.minByOrNull { (symbolAt(it) - w).len }
                     ?.takeIf { (symbolAt(it) - w).len <= nodeR / ed.scale }?.let { out += Sel.PointSel(it.point.id) }
                 if (ok(Tool.DOOR)) for ((wid, list) in Interior.openings(p)) {
                     val wall = p.wall(wid) ?: continue
@@ -797,9 +876,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     val pts = f.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= wallR / ed.scale }
                 }?.let { out += Sel.FenceSel(it.id) }
-                if (ok(Tool.ROAD)) p.roads.lastOrNull { r ->
+                // In Backyard, accessories (trees, grill…) sit above the ground area and get the first tap.
+                val yardAccessoryAtTap = sc == Tool.YARD && p.models.any { it.yard != null && Models.covers(it, w) }
+                if ((ok(Tool.ROAD) || sc == Tool.YARD) && !yardAccessoryAtTap) p.roads.lastOrNull { r ->
                     val pts = r.points.map { P(it.x.toDouble(), it.y.toDouble()) }
-                    (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) }
+                    (r.closed && Geo.inside(w, pts)) || (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) }
                 }?.let { out += Sel.RoadSel(it.id) }
                 if (ok(Tool.ROOF) && Layer.ROOF !in vm.hidden && !(deep && (ed.electricsShown || ed.systemsShown))) p.roofs.firstOrNull { rf ->
                     roofLines(rf).any { (a, b) -> Geo.distToSegment(w, a, b) <= wallR / ed.scale } || ((sc == Tool.ROOF || deep) && Roofs.covers(rf, w))
@@ -809,7 +890,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     val pts = pipe.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     pipe.system.layer !in vm.hidden && (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= wallR / ed.scale }
                 }?.let { out += Sel.PipeSel(it.id) }
-                if (ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) p.routes.firstOrNull { r ->
+                if (ed.electricPickCables && ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) p.routes.firstOrNull { r ->
                     val pts = routePlan(p, r) ?: return@firstOrNull false
                     (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= wallR / ed.scale }
                 }?.let { out += Sel.RouteSel(it.id) }
@@ -817,8 +898,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 if (ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) vm.root?.let { r ->
                     Feeds.all(r).firstOrNull { f -> f.from.floor == vm.floor && (1 until f.path.size).any { k -> Geo.distToSegment(w, f.path[k - 1], f.path[k]) <= wallR / ed.scale } }
                 }?.let { out += Sel.FeedSel(it.to.floor, it.to.point.id) }
+                if (ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) vm.root?.let { r ->
+                    r.crossCables.firstOrNull { c -> c.fromFloor == vm.floor && CrossCables.path(r, c).zipWithNext().any { (a, b) -> Geo.distToSegment(w, a, b) <= wallR / ed.scale } }
+                }?.let { out += Sel.CrossCableSel(it.id) }
                 if (ok(Tool.STAIRS)) p.stairs.lastOrNull { Stairs.hit(p, it, w) }?.let { out += Sel.StairSel(it.id) }
-                if (ok(Tool.INTERIOR) && Layer.FURNITURE !in vm.hidden) p.models.lastOrNull { Models.covers(it, w) }?.let { out += Sel.ModelSel(it.id) }
+                if ((ok(Tool.INTERIOR) || sc == Tool.YARD) && Layer.FURNITURE !in vm.hidden) p.models.lastOrNull {
+                    Models.covers(it, w) && (sc != Tool.YARD || it.yard != null)
+                }?.let { out += Sel.ModelSel(it.id) }
                 if (ok(Tool.INTERIOR) && Layer.FURNITURE !in vm.hidden) p.items.lastOrNull { Geo.inside(w, Interior.corners(it)) && (sc == Tool.INTERIOR || itemShown(vm, ed, it)) }?.let { out += Sel.ItemSel(it.id) }
                 if (ok(Tool.PILLAR) || sc == Tool.WALL) p.pillars.lastOrNull { Pillars.covers(it, w, (wallR / ed.scale).toDouble() * 0.5) }?.let { out += Sel.PillarSel(it.id) }
                 if (ok(Tool.WALL)) p.walls.map { it to Geo.distToSegment(w, p.pos(it.a) ?: w, p.pos(it.b) ?: w) }
@@ -899,6 +985,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
 
             awaitEachGesture {
                 val down = awaitFirstDown()
+                val pressedAt = System.currentTimeMillis()
                 val start = down.position
                 val before = vm.plan ?: return@awaitEachGesture
                 var moved = false
@@ -938,6 +1025,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                         last = pos; ed.gateAim = ed.toWorld(pos)
                     } else if (!multi) {
                         val pos = pressed[0].position
+                        // Neutral browse mode, and picking only: a single finger moves the plan and changes nothing.
+                        if (ed.browse || ed.pickOnly) {
+                            val delta = pos - last
+                            // a little finger jitter is still a tap (that picks)
+                            if (!moved && (pos - start).getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (moved && delta.getDistance() > 0f) { ed.ox += delta.x; ed.oy += delta.y }
+                            last = pos
+                            continue
+                        }
                         if (!moved && (pos - start).getDistance() > viewConfiguration.touchSlop) {
                             moved = true
                             // a selected roof: its corner and side handles resize it, inside moves it
@@ -1061,7 +1157,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                     is Sel.FeedSel -> houseBefore?.let { hb -> Feeds.of(hb, t.toFloor, t.toId)?.let { f ->
                                         val np = Lines.drag(f.path, grab, snap(before, w).first, fixedEnds = true)
                                         vm.previewHouse(Feeds.setBoard(hb, t.toFloor, t.toId) { it.copy(feedVia = Feeds.via(np)) }); changed = true } }
-                                    is Sel.RouteSel -> before.routes.firstOrNull { it.id == t.id }?.let { r ->
+                                    is Sel.RouteSel -> if (ed.editRouteId == t.id) before.routes.firstOrNull { it.id == t.id }?.let { r ->
                                         val pts = routePlan(before, r) ?: return@let
                                         val np = Lines.drag(pts, grab, snap(before, w).first, fixedEnds = true)
                                         vm.preview(PlanOps.updateRoute(before, r.copy(via = np.drop(1).dropLast(1).mapIndexed { i, q -> Node(i, q.x.roundToInt(), q.y.roundToInt()) }))); changed = true }
@@ -1079,7 +1175,18 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 val g = target as Sel.GroupSel
                                 val dx = (((w.x - startW.x) / GRID).roundToInt() * GRID).roundToInt()
                                 val dy = (((w.y - startW.y) / GRID).roundToInt() * GRID).roundToInt()
-                                vm.preview(Arrange.move(before, g.nodes, g.pillars, dx, dy, finish = false)); changed = true
+                                val here = Arrange.move(before, g.nodes, g.pillars, dx, dy, finish = false)
+                                if (g.others.isEmpty()) vm.preview(here)
+                                else {
+                                    val whole = houseBefore ?: vm.root?.also { houseBefore = it } ?: return@awaitEachGesture
+                                    var all = whole.withFloor(vm.floor, here)
+                                    for ((floorNo, ids) in g.others) {
+                                        val fl = whole.floor(floorNo)
+                                        all = all.withFloor(floorNo, Arrange.move(fl, ids.first, ids.second, dx, dy, finish = false))
+                                    }
+                                    vm.previewHouse(all)
+                                }
+                                changed = true
                             } else when (if (ed.idle && ed.tool == Tool.WALL) Tool.SELECT else ed.tool) {
                                 Tool.WALL -> {
                                     val (q, corner) = snap(before, w)
@@ -1143,6 +1250,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 val drawnStroke = ed.stroke
                 ed.stroke = null
                 if (multi) return@awaitEachGesture
+                if (ed.browse) return@awaitEachGesture
+                if (ed.pickOnly && moved) return@awaitEachGesture
                 if (drawnStroke != null) {
                     if (drawnStroke.size >= 2) finishStroke(before, drawnStroke)
                     return@awaitEachGesture
@@ -1178,11 +1287,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 }
                 (target as? Sel.GroupSel)?.let { g ->
                     if (changed && !multi) {
-                        val moved = vm.plan ?: before
-                        val after = if (g.nodes.isEmpty()) moved else PlanOps.finish(moved)
-                        vm.commit(after, before)
+                        if (houseBefore != null) vm.root?.let { vm.commitHouse(it, houseBefore!!) }
+                        else {
+                            val moved = vm.plan ?: before
+                            val after = if (g.nodes.isEmpty()) moved else PlanOps.finish(moved)
+                            vm.commit(after, before)
+                        }
                         // the corners may have been joined to others where they landed: keep those still there
-                        ed.sel = g.copy(nodes = g.nodes.filter { after.node(it) != null }.toSet()).takeIf { it.nodes.size + it.pillars.size > 0 }
+                        val current = vm.plan ?: before
+                        ed.sel = g.copy(nodes = g.nodes.filter { current.node(it) != null }.toSet()).takeIf { it.nodes.size + it.pillars.size > 0 }
                     }
                     return@awaitEachGesture
                 }
@@ -1190,7 +1303,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 ed.gateAim = null
                 if (!moved || gateMode) {
                     val w = ed.toWorld(if (gateMode) last else start)
-                    val h = hit(before, w)
+                    // A held load starts source selection. A held empty part of a cable still opens cable editing.
+                    val directHit = hit(before, w)
+                    val heldCable = if (ed.tool == Tool.ELECTRIC && System.currentTimeMillis() - pressedAt >= 500 && directHit !is Sel.PointSel) routeNear(before, w) else null
+                    val h = heldCable?.let { Sel.RouteSel(it) } ?: directHit
+                    // Source-pick is modal only until the next deliberate choice. Tapping empty space, the original
+                    // load, or starting another placement cancels it, so ordinary selection can never arm a source.
+                    if (ed.sourcePickFrom != null && (h !is Sel.PointSel || h.id == ed.sourcePickFrom)) {
+                        ed.sourcePickFrom = null; ed.sourcePickTo = null
+                    }
                     val link = ed.linking
                     val pickedFence = (ed.sel as? Sel.FenceSel)?.let { s -> before.fences.firstOrNull { it.id == s.id } }
                     val onFence = pickedFence?.let { Fences.project(it, w) }?.takeIf { it.second <= (if (gateMode) 70.dp else 40.dp).toPx() / ed.scale }
@@ -1200,6 +1321,44 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     }
                     val gateHit = if (pickedFence != null && onFence != null) Fences.openings(pickedFence).indexOfFirst { (g0, g1) -> onFence.first in g0..g1 }.takeIf { it >= 0 } else null
                     when {
+                        // Cross-floor cable: after choosing the destination floor, the next eligible board/box is its
+                        // other end.  The horizontal run is drawn here and the rise/drop is calculated from both floors.
+                        ed.crossFrom != null && h is Sel.PointSel && vm.floor != ed.crossFrom!!.first &&
+                            before.points.firstOrNull { it.id == h.id }?.let(CrossCables::endpoint) == true -> {
+                            val (fromFloor, fromId) = ed.crossFrom!!
+                            val root = vm.root
+                            if (root != null) {
+                                val after = CrossCables.add(root, fromFloor, fromId, vm.floor, h.id, ed.crossCable, ed.crossLevel)
+                                if (after != root) {
+                                    vm.commitHouse(after)
+                                    DebugLog.add("cross cable: $fromFloor#$fromId → ${vm.floor}#${h.id}, ${ed.crossCable}/${ed.crossLevel}")
+                                    ed.sel = h; ed.toastText = "Cross-floor cable added"
+                                } else ed.toastText = if (ed.crossCable == CommCable.POWER) "Power cable needs a board, junction box, or riser at both ends."
+                                else "Communication cable needs low-current boards or communications boxes at both ends."
+                            }
+                            ed.crossFrom = null; ed.crossPickFloor = false
+                        }
+                        // Pairing is a modal operation.  It wins over the normal held-load action so holding the
+                        // second switch cannot accidentally open “set source” instead of making the two-way pair.
+                        ed.tool == Tool.ELECTRIC && ed.pairing != null && h is Sel.PointSel && h.id != ed.pairing &&
+                            before.points.firstOrNull { it.id == h.id }?.kind == PointKind.SWITCH -> {
+                            val a = ed.pairing!!; ed.pairing = null
+                            val np = PlanOps.pairSwitches(before, a, h.id)
+                            // A two-way pair is a real traveller cable, routed just like the other cables.  Rewire
+                            // even when it is the first circuit: join() will feed it from the board when one exists.
+                            vm.commit(Autoroute.rewire(np, listOf(a, h.id), ed.routeLevel, vm.root, vm.floor), before)
+                            ed.sel = Sel.PointSel(a); ed.toast = R.string.paired
+                        }
+                        ed.tool == Tool.ELECTRIC && System.currentTimeMillis() - pressedAt >= 500 && h is Sel.PointSel &&
+                            before.points.firstOrNull { it.id == h.id }?.let { Circuits.kindOf(it.kind) != null } == true -> {
+                            ed.sourcePickFrom = h.id; ed.sourcePickTo = null; ed.sel = h; ed.linking = null
+                            DebugLog.add("electric: load #${h.id} select source")
+                            ed.toastText = "Tap the device that feeds this load, then confirm."
+                        }
+                        ed.tool == Tool.ELECTRIC && ed.sourcePickFrom != null && h is Sel.PointSel && h.id != ed.sourcePickFrom -> {
+                            ed.sourcePickTo = h.id; ed.sel = h; ed.linking = null
+                            DebugLog.add("electric: load #${ed.sourcePickFrom} source candidate #${h.id}")
+                        }
                         // a gate put in the fence picked, or the picked gate moved, where it is tapped
                         pickedFence != null && onFence != null && (ed.gatePlacing != null || ed.gateMoving) -> {
                             val gi = ed.gateIndex
@@ -1229,8 +1388,16 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             val after = PlanOps.addItem(before, "radiator", q.x.roundToInt(), q.y.roundToInt())
                             vm.commit(after, before); ed.sel = Sel.ItemSel(after.items.last().id)
                         }
-                        (ed.tool == Tool.FENCE || ed.tool == Tool.ROAD) && ed.pipePts.size >= 2 && (ed.pipePts.last() - w).len <= nodeR * 1.6 / ed.scale -> finishDrawing(vm, ed)
-                        ed.tool == Tool.ROAD && (h !is Sel.RoadSel || ed.pipePts.isNotEmpty()) -> {
+                        ed.tool in setOf(Tool.ROAD, Tool.YARD) && ed.roadArea && ed.pipePts.size >= 3 && (ed.pipePts.first() - w).len <= nodeR * 1.6 / ed.scale -> finishDrawing(vm, ed)
+                        (ed.tool == Tool.FENCE || ed.tool in setOf(Tool.ROAD, Tool.YARD)) && ed.pipePts.size >= 2 && (ed.pipePts.last() - w).len <= nodeR * 1.6 / ed.scale -> finishDrawing(vm, ed)
+                        ed.tool == Tool.YARD && ed.pipePts.isEmpty() && (ed.sel as? Sel.RoadSel)?.let { s -> before.roads.firstOrNull { it.id == s.id && it.closed } }?.let { r ->
+                            r.points.indices.minByOrNull { i -> (P(r.points[i].x.toDouble(), r.points[i].y.toDouble()) - w).len }?.takeIf { i -> (P(r.points[i].x.toDouble(), r.points[i].y.toDouble()) - w).len <= nodeR * 1.6 / ed.scale }
+                        } != null -> {
+                            val r = before.roads.first { it.id == (ed.sel as Sel.RoadSel).id }
+                            val i = r.points.indices.minBy { (P(r.points[it].x.toDouble(), r.points[it].y.toDouble()) - w).len }
+                            ed.yardPointIds = if (i in ed.yardPointIds) ed.yardPointIds - i else ed.yardPointIds + i
+                        }
+                        ed.tool in setOf(Tool.ROAD, Tool.YARD) && (h !is Sel.RoadSel || ed.pipePts.isNotEmpty()) -> {
                             var q = snap(before, w).first
                             ed.pipePts.lastOrNull()?.let { q = align(q, listOf(it)) }
                             ed.pipePts = ed.pipePts + q
@@ -1311,14 +1478,6 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 ed.sel = Sel.PointSel(made.second); ed.toastText = groupedText.format(lamps.size)
                             }
                         }
-                        // pairing two-way switches: the switch tapped becomes the partner; the lamps of both go on the pair
-                        ed.pairing != null && h is Sel.PointSel && h.id != ed.pairing && before.points.firstOrNull { it.id == h.id }?.kind == PointKind.SWITCH -> {
-                            val a = ed.pairing!!; ed.pairing = null
-                            val np = PlanOps.pairSwitches(before, a, h.id)
-                            val wired = Circuits.toBoard(before, a).isNotEmpty() || Circuits.toBoard(before, h.id).isNotEmpty()
-                            vm.commit(if (wired) Autoroute.rewire(np, listOf(a, h.id), ed.routeLevel, vm.root, vm.floor) else np, before)
-                            ed.sel = Sel.PointSel(a); ed.toast = R.string.paired
-                        }
                         link != null && h is Sel.PointSel && before.points.firstOrNull { it.id == h.id }?.kind == PointKind.LAMP ->
                             vm.commit(PlanOps.toggleLink(before, link, h.id), before)
                         ed.tool == Tool.STAIRS && h !is Sel.StairSel -> {
@@ -1344,7 +1503,14 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             PlanOps.addOpening(before, if (ed.tool == Tool.DOOR) OpeningKind.DOOR else OpeningKind.WINDOW, snap(before, w).first, 1500.0)
                                 ?.let { vm.commit(it, before); ed.sel = Sel.OpeningSel(it.openings.last().id) }
                         }
-                        ed.tool == Tool.ELECTRIC && h is Sel.RouteSel -> { ed.sel = h; ed.linking = null }
+                        ed.tool == Tool.ELECTRIC && h is Sel.RouteSel -> {
+                            // A normal tap only inspects. Editing cable geometry/properties is deliberately long-press
+                            // only, so an ordinary tap cannot accidentally put a cable into edit mode.
+                            val longPress = System.currentTimeMillis() - pressedAt >= 500
+                            ed.editRouteId = if (longPress) h.id else null
+                            ed.sel = h; ed.linking = null
+                            DebugLog.add("electric: cable #${h.id} ${if (longPress) "long-press edit" else if (ed.editRouteId == h.id) "editing" else "selected"}")
+                        }
                         ed.tool == Tool.ELECTRIC && h !is Sel.PointSel && ed.pointKind != null -> {
                             ed.linking = null
                             val at = if (ed.pointKind == PointKind.LAMP) snap(before, w).first else w
@@ -1352,9 +1518,17 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             PlanOps.addPoint(before, ed.pointKind!!, at, 1500.0)?.let { placed0 ->
                                 // a lamp goes on the nearest switch of its room, else on a breaker in the board
                                 val placed = if (ed.pointKind == PointKind.LAMP) PlanOps.linkNearestSwitch(placed0, placed0.points.last().id) else placed0
-                                // a socket or appliance gets its cable to the nearest board at once
-                                val it = if (ed.pointKind == PointKind.SOCKET || ed.pointKind == PointKind.APPLIANCE)
-                                    Autoroute.join(placed, listOf(placed.points.last().id), ed.routeLevel, vm.root, vm.floor).first else placed
+                                if (ed.pointKind == PointKind.LAMP) {
+                                    val lamp = placed.points.last()
+                                    DebugLog.add("electric: lamp #${lamp.id} placed; auto-linked switch=${lamp.switchId ?: "board"}")
+                                } else if (ed.pointKind == PointKind.SWITCH) {
+                                    DebugLog.add("electric: switch #${placed.points.last().id} placed")
+                                }
+                                // Every electrical load is routed now. A lamp is routed through its selected switch,
+                                // rather than leaving only a direct visual control-link.
+                                val (it, laid) = if (ed.pointKind == PointKind.SOCKET || ed.pointKind == PointKind.APPLIANCE || ed.pointKind == PointKind.LAMP)
+                                    Autoroute.join(placed, listOf(placed.points.last().id), ed.routeLevel, vm.root, vm.floor) else placed to 0
+                                if (ed.pointKind == PointKind.LAMP) DebugLog.add("electric: lamp #${placed.points.last().id} routed cables=$laid")
                                 vm.commit(it, before); ed.sel = Sel.PointSel(placed.points.last().id)
                                 if (ed.pointKind == PointKind.APPLIANCE) ed.askFor = placed.points.last().id
                                 // the board that will feed it blinks; another can be chosen in its panel
@@ -1373,7 +1547,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             val (after, id) = PlanOps.addModel(before, a.name, a.parts, q)
                             vm.commit(after, before); ed.sel = Sel.ModelSel(id); vm.assetToPlace = null
                         }
-                        ed.tool == Tool.INTERIOR && ed.yardKind != null -> {
+                        ed.tool in setOf(Tool.INTERIOR, Tool.YARD) && ed.yardKind != null -> {
                             // a yard construction from its usual sizes, its name numbered
                             val kind = ed.yardKind!!
                             val spec = ed.yardSpec ?: Yard.default(kind)
@@ -1384,7 +1558,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             vm.commit(after.copy(models = after.models.map { if (it.id == id) it.copy(yard = spec) else it }), before)
                             ed.sel = Sel.ModelSel(id); ed.yardKind = null; ed.yardSpec = null
                         }
-                        ed.tool == Tool.INTERIOR && h !is Sel.ItemSel && ed.itemKind != null -> {
+                        ed.tool in setOf(Tool.INTERIOR, Tool.YARD) && h !is Sel.ItemSel && ed.itemKind != null -> {
                             val q = snap(before, w).first
                             val after = PlanOps.addItem(before, ed.itemKind!!, q.x.roundToInt(), q.y.roundToInt())
                             vm.commit(after, before); ed.sel = Sel.ItemSel(after.items.last().id)
@@ -1394,7 +1568,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             val lt = ed.lastTap
                             val was = ed.selBeforeTap
                             if (lt != null && now - lt.first < 450 && (lt.second - start).getDistance() < 40.dp.toPx() &&
-                                was is Sel.WallSel && h == was) {
+                                was is Sel.WallSel && h == was && !ed.pickOnly) {
                                 // a double tap on the wall already picked: a corner put into it there
                                 ed.lastTap = null
                                 Arrange.split(before, was.id, w)?.let { (after, id) -> vm.commit(after, before, tidy = false); ed.sel = Sel.Corner(id) }
@@ -1407,14 +1581,43 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 val cur = ed.sel
                                 val next = all.getOrNull(all.indexOf(cur) + 1) ?: all.firstOrNull { it != cur }
                                 if (next != null) {
-                                    val t = toolOf(next)
-                                    if (ed.tool == Tool.SELECT) ed.selectOnly = t
-                                    else { finishDrawing(vm, ed); ed.cableMode = false; ed.tool = t; ed.idle = false }
+                                    // its menu opens, picking in it (the row's ✋ Select stays as it was)
+                                    val t = categoryOf(toolOf(next))
+                                    if (ed.tool != Tool.SELECT) { finishDrawing(vm, ed); ed.cableMode = false; ed.pointKind = null; ed.itemKind = null; ed.yardKind = null; ed.systemMode = "" }
+                                    ed.category = t; ed.tool = Tool.SELECT; ed.selectOnly = t
                                     ed.sel = next; ed.linking = null
                                     return@awaitEachGesture
                                 }
                             } else { ed.lastTap = now to start; ed.selBeforeTap = ed.sel }
                             ed.sel = h; ed.linking = null
+                            (h as? Sel.PointSel)?.let { hs -> before.points.firstOrNull { it.id == hs.id }?.let { p0 ->
+                                val toBoardIds = Circuits.toBoard(before, p0.id).map { it.id }
+                                when (p0.kind) {
+                                    PointKind.SWITCH -> {
+                                        val reciprocal = p0.pairId?.takeIf { pid -> before.points.firstOrNull { it.id == pid && it.kind == PointKind.SWITCH }?.pairId == p0.id }
+                                        val lamps = before.points.filter { it.kind == PointKind.LAMP && (it.switchId == p0.id || it.switchId == reciprocal) }.map { it.id }
+                                        val lampRoutes = lamps.flatMap { lamp -> Circuits.path(before, lamp, p0.id).map { it.id } }
+                                        DebugLog.add("electric focus: tapped SWITCH #${p0.id}, board=${p0.board ?: "auto"}, pair=${reciprocal ?: "none"}, lamps=$lamps, highlightRoutes=${(toBoardIds + lampRoutes).distinct()}, boardRoutes=$toBoardIds")
+                                    }
+                                    PointKind.LAMP -> {
+                                        val source = p0.sourceId ?: p0.switchId
+                                        val routes = source?.let { id -> Circuits.path(before, p0.id, id).map { it.id } }.orEmpty()
+                                        DebugLog.add("electric focus: tapped LAMP #${p0.id}, switch=${p0.switchId ?: "none"}, source=${p0.sourceId ?: "auto"}, highlightRoutes=$routes")
+                                    }
+                                    else -> DebugLog.add("electric focus: tapped ${p0.kind} #${p0.id}, board=${p0.board ?: "auto"}, highlightRoutes=$toBoardIds")
+                                }
+                            } }
+                            // Repair plans made by older builds that chained a switch through a different switch.
+                            // A switch with a chosen board gets its own board feed; sharing a run never means control sharing.
+                            (h as? Sel.PointSel)?.let { hs -> before.points.firstOrNull { it.id == hs.id && it.kind == PointKind.SWITCH }?.let { sw ->
+                                val chained = Circuits.toBoard(before, sw.id).any { r ->
+                                    listOf(r.from, r.to).any { id -> id != sw.id && before.points.firstOrNull { it.id == id }?.kind == PointKind.SWITCH }
+                                }
+                                if (sw.board != null && chained) {
+                                    DebugLog.add("electric: repaired switch #${sw.id} direct feed from chosen board")
+                                    vm.commit(Autoroute.rewire(before, sw.id, ed.routeLevel, vm.root, vm.floor), before)
+                                } else DebugLog.add("electric: selected switch #${sw.id}, lamps=${before.points.count { it.kind == PointKind.LAMP && it.switchId == sw.id }}, pair=${sw.pairId ?: "none"}")
+                            } }
                             if (h is Sel.RoomSel) Rooms.detect(before).firstOrNull { Geo.inside(h.at, it.polygon) }?.info?.type?.let { ed.roomType = it }
                         }
                     }
@@ -1456,16 +1659,25 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         val sel = ed.sel
         // roads and paths under everything: a wide band of the surface, its edges a little darker
         for (rd in plan.roads) {
+            // Closed grass is a ground layer. It is drawn after the floor plan below so it remains visible.
+            if (rd.closed && rd.surface == Surface.GRASS) continue
             val pts = rd.points.map { ed.toScreen(P(it.x.toDouble(), it.y.toDouble())) }
-            val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
+            val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; if (rd.closed) close() }
             val wpx = maxOf(4.dp.toPx(), rd.width * ed.scale)
             val c = Color(0xFF000000 or rd.surface.color.toLong())
             val on = sel is Sel.RoadSel && sel.id == rd.id
-            drawPath(pth, if (on) accent.copy(alpha = 0.6f) else Color(0x55000000), style = Stroke(wpx + 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
-            drawPath(pth, c, style = Stroke(wpx, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            if (rd.closed) { drawPath(pth, c); drawPath(pth, if (on) accent else Color(0xFF555555), style = Stroke(if (on) 3.dp.toPx() else 1.dp.toPx())) }
+            else { drawPath(pth, if (on) accent.copy(alpha = 0.6f) else Color(0x55000000), style = Stroke(wpx + 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)); drawPath(pth, c, style = Stroke(wpx, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)) }
+            // Fine clipped blades make a lawn read as grass while retaining the user-drawn outline.
+            if (rd.closed && rd.surface == Surface.GRASS) clipPath(pth) {
+                val left = pts.minOf { it.x }; val right = pts.maxOf { it.x }; val top = pts.minOf { it.y }; val bottom = pts.maxOf { it.y }
+                val step = maxOf(8.dp.toPx(), 180f * ed.scale)
+                var x = left - step
+                while (x < right + step) { drawLine(Color(0x33406038), Offset(x, bottom + step), Offset(x + step * 0.45f, top - step), 1.dp.toPx()); x += step }
+            }
             when (rd.surface) {
                 Surface.GRAVEL, Surface.DIRT -> drawPath(pth, Color(0x33FFFFFF), style = Stroke(wpx * 0.85f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 7f)), join = androidx.compose.ui.graphics.StrokeJoin.Round))
-                Surface.PAVERS, Surface.GRASS_GRID -> drawPath(pth, Color(0x33000000), style = Stroke(wpx * 0.9f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.5f, maxOf(3f, 200f * ed.scale))), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                Surface.PAVERS, Surface.STONE, Surface.GRASS_GRID -> drawPath(pth, Color(0x33000000), style = Stroke(wpx * 0.9f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.5f, maxOf(3f, 200f * ed.scale))), join = androidx.compose.ui.graphics.StrokeJoin.Round))
                 Surface.ASPHALT -> if (rd.width >= 3000) drawPath(pth, Color(0xAAFFFFFF), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
                 else -> {}
             }
@@ -1474,6 +1686,21 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             val p = path(r.polygon)
             drawPath(p, Color(0xFF000000 or Palette.floor(r, i).toLong()))
             if (sel is Sel.RoomSel && Geo.inside(sel.at, r.polygon)) drawPath(p, accent.copy(alpha = 0.25f))
+        }
+        // Grass platforms are intentionally painted last among the ground layers.  Earlier builds painted them below
+        // the opaque floor fill, making a correctly saved grass polygon invisible in 2D.
+        for (rd in plan.roads.filter { it.closed && it.surface == Surface.GRASS }) {
+            val pts = rd.points.map { ed.toScreen(P(it.x.toDouble(), it.y.toDouble())) }
+            if (pts.size < 3) continue
+            val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() }
+            drawPath(pth, Color(0xDD000000 or rd.surface.color.toLong()))
+            drawPath(pth, Color(0xFF356D2F), style = Stroke(1.5.dp.toPx()))
+            clipPath(pth) {
+                val left = pts.minOf { it.x }; val right = pts.maxOf { it.x }; val top = pts.minOf { it.y }; val bottom = pts.maxOf { it.y }
+                val step = maxOf(8.dp.toPx(), 180f * ed.scale)
+                var x = left - step
+                while (x < right + step) { drawLine(Color(0x33406038), Offset(x, bottom + step), Offset(x + step * 0.45f, top - step), 1.dp.toPx()); x += step }
+            }
         }
         for (i in if (Layer.FURNITURE in vm.hidden) emptyList() else plan.items) {
             if (!itemShown(vm, ed, i)) continue
@@ -1697,7 +1924,10 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
 
         // Wall lengths (centre line, cm) beside each wall that is long enough on screen (View can hide them).
         val small = TextStyle(fontSize = 11.sp, color = Color(0xFF3A3F4B))
-        for (s in if (vm.showDims) shapes else emptyList()) {
+        // The selected wall always keeps a live length label while it is dragged/resized, even if general dimensions
+        // are hidden in View.
+        val dimensionShapes = if (vm.showDims) shapes else (sel as? Sel.WallSel)?.let { pick -> shapes.filter { it.wall.id == pick.id } }.orEmpty()
+        for (s in dimensionShapes) {
             val a = ed.toScreen(s.a); val b = ed.toScreen(s.b)
             if ((b - a).getDistance() < 44.dp.toPx()) continue
             val n = (s.b - s.a).norm().left()
@@ -1749,7 +1979,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             val pcol = Color(0xFF000000 or pipe.system.color.toLong())
             drawPath(roundedPath(ppts, 14.dp.toPx()), if (on) accent else pcol.copy(alpha = if (full) 1f else 0.5f), style = Stroke(if (on) 4.5.dp.toPx() else if (full) 3.dp.toPx() else 1.5.dp.toPx(),
                 pathEffect = if (pipe.system == SystemKind.SEWER) PathEffect.dashPathEffect(floatArrayOf(16f, 8f)) else null))
-            val size = if (pipe.system == SystemKind.NETWORK) "LAN" else "Ø${pipe.sizeOrDefault()}"
+            val size = if (pipe.system == SystemKind.NETWORK) pipe.cable.name.replace('_', ' ') else "Ø${pipe.sizeOrDefault()}"
             if (full && vm.labelPipes) longestMiddle(ppts)?.let { label(tm, (if (pipe.count > 1) "${pipe.count}× " else "") + size, it, TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold), if (on) accent else pcol) }
             if (on) lineHandles(Lines.handles(pipe.points.map { P(it.x.toDouble(), it.y.toDouble()) }, false).map { ed.toScreen(it) }, pipe.points.size, accent)
         }
@@ -1788,6 +2018,45 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     if (words && vm.labelCables) label(tm, (if (f.dir > 0) "↓ " else "↑ ") + Boards.name(f.from, ruBoards) + " · ${f.cores}×${mmTxt(f.mm2)}",
                         o + Offset(0f, -22.dp.toPx()), fstyle, fc)
                 }
+            }
+        }
+        // Cross-floor cables may terminate at a board, a junction or a low-current box.  Their horizontal run is
+        // shown on its source floor; the marked end is where it changes level through wall, floor or ceiling.
+        if (Layer.ELECTRIC !in vm.hidden && (ed.electricsShown || vm.alwaysElectric)) for (c in crossCables.filter { it.fromFloor == vm.floor }) {
+            val root = vm.root ?: continue
+            val path = CrossCables.path(root, c)
+            if (path.size < 2) continue
+            val color = when (c.cable) {
+                CommCable.POWER -> Color(0xFF8E6CC9)
+                CommCable.FIBER -> Color(0xFFDA4CE6)
+                CommCable.COAX -> Color(0xFF4E77C9)
+                CommCable.ALARM, CommCable.INTERCOM -> Color(0xFFC0583A)
+                else -> Color(0xFF2E9E5B)
+            }
+            val pts = path.map(ed::toScreen)
+            drawPath(Path().apply { pts.forEachIndexed { i, q -> if (i == 0) moveTo(q.x, q.y) else lineTo(q.x, q.y) } }, color,
+                style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12.dp.toPx(), 5.dp.toPx()))))
+            val end = pts.last()
+            drawCircle(color, 9.dp.toPx(), end); drawCircle(Color.White, 9.dp.toPx(), end, style = Stroke(1.5.dp.toPx()))
+            label(tm, "↕", end, TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold), null)
+            if (vm.labelCables || vm.labelLengths) longestMiddle(pts)?.let { at ->
+                val name = c.cable.name.replace('_', ' ')
+                val len = (CrossCables.horizontal(root, c) + CrossCables.vertical(root, c)) / 1000.0
+                label(tm, "↕ $name" + if (vm.labelLengths) " · ${num(len, 1)} m" else "", at,
+                    TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold), color)
+            }
+        }
+        // The vertical channel itself is deliberately visible on every floor in Electrics, not just on the floor
+        // where a cable happens to run horizontally.  ↑/↓ tells whether it continues above/below this level.
+        if (Layer.ELECTRIC !in vm.hidden && (ed.electricsShown || vm.alwaysElectric)) {
+            val root = vm.root
+            val arrow = root?.floorRange?.let { fs -> (if (fs.any { it > vm.floor }) "↑" else "") + (if (fs.any { it < vm.floor }) "↓" else "") }.orEmpty()
+            for ((p, count) in riserColumns) {
+                val o = ed.toScreen(p)
+                drawCircle(Color(0x228E6CC9), 14.dp.toPx(), o)
+                drawCircle(Color(0xFF8E6CC9), 10.dp.toPx(), o, style = Stroke(2.dp.toPx()))
+                label(tm, arrow.ifBlank { "↕" }, o, TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xFF8E6CC9))
+                if (ed.electricsShown && count > 1) label(tm, "↕$count", o + Offset(0f, 19.dp.toPx()), TextStyle(fontSize = 9.sp, color = Color.White), Color(0xCC8E6CC9))
             }
         }
         // putting a gate: the stretch of fence it will take, under the finger
@@ -1829,11 +2098,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             for ((i, hp) in Fences.handles(roadLine(r)).withIndex()) {
                 val q = ed.toScreen(hp); val big = i < r.points.size
                 drawCircle(Color.White, if (big) 8.dp.toPx() else 5.dp.toPx(), q)
-                drawCircle(accent, if (big) 8.dp.toPx() else 5.dp.toPx(), q, style = Stroke(2.5.dp.toPx()))
+                drawCircle(if (i in ed.yardPointIds) Color(0xFF2E7D32) else accent, if (big) 8.dp.toPx() else 5.dp.toPx(), q, style = Stroke(2.5.dp.toPx()))
             }
         }
         if (ed.pipePts.isNotEmpty()) {
-            val col = if (ed.tool == Tool.ROAD) Color(0xFF000000 or ed.surface.color.toLong()) else if (ed.tool == Tool.FENCE) Color(0xFF000000 or ed.fenceKind.color.toLong()) else Color(0xFF000000 or (ed.system ?: SystemKind.WATER_COLD).color.toLong())
+            val col = if (ed.tool in setOf(Tool.ROAD, Tool.YARD)) Color(0xFF000000 or ed.surface.color.toLong()) else if (ed.tool == Tool.FENCE) Color(0xFF000000 or ed.fenceKind.color.toLong()) else Color(0xFF000000 or (ed.system ?: SystemKind.WATER_COLD).color.toLong())
             drawPath(roundedPath(ed.pipePts.map { ed.toScreen(it) }, 14.dp.toPx()), col, style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
             for (q in ed.pipePts) drawCircle(col, 4.dp.toPx(), ed.toScreen(q))
         }
@@ -1842,10 +2111,36 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             ed.electricsShown || vm.alwaysElectric || (sel is Sel.RouteSel && sel.id == r.id) }
         val drawn = shownRoutes.mapNotNull { r -> routeDrawn(plan, r, placed)?.let { r to it } }
         val lanes = laneOffsets(drawn.map { it.second }, if (ed.electricsShown) 5.dp.toPx() / ed.scale else 3.dp.toPx() / ed.scale)
+        // Selecting a wire or electrical device puts its complete connected line in focus.  Everything else stays
+        // visible as context, but is deliberately quiet so the actual circuit can be read at a glance.
+        val selectedPoint = (sel as? Sel.PointSel)?.let { s -> plan.points.firstOrNull { it.id == s.id } }
+        val selectedSwitch = selectedPoint?.takeIf { it.kind == PointKind.SWITCH }
+        // A stale one-way pairId must not cause another switch or its lamps to appear active.  Pairing is real only
+        // when both switches name each other.
+        val pairedSwitchId = selectedSwitch?.pairId?.takeIf { pid -> plan.points.firstOrNull { it.id == pid && it.kind == PointKind.SWITCH }?.pairId == selectedSwitch.id }
+        val switchLamps = selectedSwitch?.let { sw -> plan.points.filter { it.kind == PointKind.LAMP && (it.switchId == sw.id || it.switchId == pairedSwitchId) } }.orEmpty()
+        val focusRouteIds: Set<Int>? = when (sel) {
+            // A lamp is controlled by its switch, so show only that physical lamp → switch run, never its board feed.
+            is Sel.PointSel -> selectedPoint?.takeIf { it.kind == PointKind.LAMP }?.let { lamp -> (lamp.sourceId ?: lamp.switchId)?.let { source -> Circuits.path(plan, sel.id, source).map { it.id }.toSet() } }
+                ?: selectedSwitch?.let { sw ->
+                    (Circuits.toBoard(plan, sw.id) + switchLamps.flatMap { lamp -> Circuits.path(plan, lamp.id, sw.id) }).map { it.id }.toSet()
+                }
+                ?: Circuits.toBoard(plan, sel.id).map { it.id }.toSet()
+            // A picked cable intentionally shows its complete line, so its connected devices are clear.
+            is Sel.RouteSel -> Circuits.lineOf(plan, sel.id).map { it.id }.toSet()
+            else -> null
+        }
+        val routePointIds = focusRouteIds?.flatMap { id -> plan.routes.firstOrNull { it.id == id }?.let { listOf(it.from, it.to) }.orEmpty() }?.toSet() ?: emptySet()
+        // A cable may physically pass through another switch, but it is not a control peer unless it is a two-way pair.
+        val focusedIds = if (selectedSwitch != null) {
+            routePointIds.filter { id -> plan.points.firstOrNull { it.id == id }?.kind != PointKind.SWITCH || id == selectedSwitch.id || id == pairedSwitchId }.toSet() +
+                switchLamps.map { it.id } + selectedSwitch.id
+        } else routePointIds + ((sel as? Sel.PointSel)?.id?.let(::setOf) ?: emptySet())
+        fun isFocusedRoute(r: Route) = focusRouteIds == null || r.id in focusRouteIds
         // a device picked: the cables its power comes along, from the board
-        val pickedDevice = (sel as? Sel.PointSel)?.let { s -> plan.points.firstOrNull { it.id == s.id } }?.takeIf { Circuits.kindOf(it.kind) != null }
+        val pickedDevice = selectedPoint?.takeIf { Circuits.kindOf(it.kind) != null }
         val toBoard = pickedDevice?.let { Circuits.toBoard(plan, it.id) } ?: emptyList()
-        val pathIds = toBoard.map { it.id }.toSet()
+        val pathIds = if (pickedDevice?.kind == PointKind.LAMP) emptySet() else toBoard.map { it.id }.toSet()
         // wire sizes: written once for cables of one size joined together, a name always
         val labels = ArrayList<Triple<String, Offset, Color>>()
         val sizeShown = HashMap<String, MutableList<Pair<Set<Int>, Offset>>>()
@@ -1855,11 +2150,12 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             val (r, dpts) = rp
             val pts = routePlan(plan, r) ?: continue
             val on = sel is Sel.RouteSel && sel.id == r.id
+            val related = isFocusedRoute(r)
             val spts = offsetLine(dpts, lanes[ri]).map { ed.toScreen(it) }
             // in Electrics each wire size has its colour; elsewhere all electric cables are red
             val ink = if (ed.electricsShown) (if (r.volts == 110) VOLT110 else mm2Color(r.mm2)) else ELECTRIC_RED
             if (r.id in pathIds) drawPath(roundedPath(spts, 14.dp.toPx()), Color(0xFFFFC21A).copy(alpha = 0.35f + 0.4f * blink), style = Stroke(10.dp.toPx(), cap = StrokeCap.Round))
-            drawPath(roundedPath(spts, 14.dp.toPx()), if (on) accent else ink.copy(alpha = if (ed.electricsShown || r.id in pathIds) 1f else 0.45f), style = Stroke(if (on) 4.dp.toPx() else if (ed.electricsShown || r.id in pathIds) 2.5.dp.toPx() else 1.5.dp.toPx(),
+            drawPath(roundedPath(spts, 14.dp.toPx()), if (on) accent else ink.copy(alpha = if (!related) 0.18f else if (ed.electricsShown || r.id in pathIds) 1f else 0.45f), style = Stroke(if (on) 4.dp.toPx() else if (!related) 1.dp.toPx() else if (ed.electricsShown || r.id in pathIds) 2.5.dp.toPx() else 1.5.dp.toPx(),
                 pathEffect = if (r.level == RouteLevel.FLOOR) PathEffect.dashPathEffect(floatArrayOf(14f, 8f)) else null))
             if (ed.electricsShown && !on && (vm.labelCables || vm.labelNames && r.label.isNotBlank())) longestMiddle(spts)?.let { at ->
                 val size = "${r.cores}×${mm2Text(r.mm2)}"
@@ -1874,18 +2170,22 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 if (parts.isNotEmpty()) labels += Triple(parts.joinToString(" · "), at, ink)
                 if (!repeat) done += comp to at
             }
-            if (on) lineHandles(Lines.handles(pts, true).map { ed.toScreen(it) }, pts.size - 2, accent)
+            if (on && ed.editRouteId == r.id) lineHandles(Lines.handles(pts, true).map { ed.toScreen(it) }, pts.size - 2, accent)
         }
         for ((t, at, ink) in labels) label(tm, t, at, TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold), ink)
         // the board at the end of the picked device's cables: named, with how much cable it takes to get there
-        if (toBoard.isNotEmpty()) {
+        if (toBoard.isNotEmpty() && pickedDevice?.kind != PointKind.LAMP) {
             val endId = toBoard.last().let { r -> listOf(r.from, r.to).first { id -> plan.points.firstOrNull { it.id == id }?.kind.let { it == PointKind.BOARD || it == PointKind.RISER } } }
             placed.firstOrNull { it.point.id == endId }?.let { b ->
                 val o = ed.toScreen(symbolAt(b))
-                val mm = toBoard.sumOf { Cables.length(plan, it) }
+                // Show both dimensions: plan distance is what is visible against the grid, while vertical rises and
+                // drops make up the rest of the real cable that must be bought.
+                val planMm = toBoard.sumOf { Cables.planLength(plan, it) }
+                val verticalMm = toBoard.sumOf { Cables.vertical(plan, it) }
+                val mm = planMm + verticalMm
                 val name = Boards.all(vm.root ?: plan).firstOrNull { it.floor == vm.floor && it.point.id == endId }?.let { Boards.name(it, ruBoards) } ?: "⇅"
                 drawCircle(Color(0xFFFFC21A).copy(alpha = blink * 0.5f), 22.dp.toPx(), o)
-                label(tm, "⚡ $name" + (if (vm.labelLengths) " · ${num(mm / 1000, 1)} m" else ""), Offset(o.x, o.y - 30.dp.toPx()), TextStyle(fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xFFE08A00))
+                label(tm, "⚡ $name" + (if (vm.labelLengths) " · ${num(planMm / 1000, 1)} + ↕${num(verticalMm / 1000, 1)} = ${num(mm / 1000, 1)} m" else ""), Offset(o.x, o.y - 30.dp.toPx()), TextStyle(fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xFFE08A00))
             }
         }
         // A socket on a cable that goes on: its drop meets the cable in a junction box.
@@ -1915,27 +2215,41 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         }
         for (pp in if (Layer.ELECTRIC in vm.hidden || !ed.electricsShown) emptyList() else placed) {
             val sw = pp.point.switchId?.let { id -> placed.firstOrNull { it.point.id == id } } ?: continue
-            drawLine(Color(0xFF2F7FD6), ed.toScreen(symbolAt(sw)), ed.toScreen(pp.face), 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
+            // Once a real routed circuit exists, do not draw a misleading straight control-link over it.
+            if (sw.point.id !in Circuits.component(plan, pp.point.id))
+                drawLine(Color(0xFF2F7FD6), ed.toScreen(symbolAt(sw)), ed.toScreen(pp.face), 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
         }
         for (pp in if (Layer.ELECTRIC in vm.hidden) emptyList() else placed) {
             val o = ed.toScreen(symbolAt(pp))
             val on = (sel is Sel.PointSel && sel.id == pp.point.id) || (sel is Sel.PointsSel && pp.point.id in sel.ids)
+            // While choosing the companion of a two-way/impulse switch, every other switch is a possible answer.
+            // Keep those candidates prominent even if the selected switch has put another circuit in focus.
+            val pairCandidate = ed.pairing != null && pp.point.kind == PointKind.SWITCH && pp.point.id != ed.pairing
+            val related = pairCandidate || focusRouteIds == null || pp.point.id in focusedIds
+            val inactiveFocus = !pairCandidate && focusRouteIds != null && !related
+            val quiet = if (related) 1f else 0.7f
             // full size in Electrics; elsewhere a small icon, and only when "Always show" is on
             val small = !ed.electricsShown && !on && ed.feeds != pp.point.id
             if (small && !vm.alwaysElectric) continue
             if (pp.point.kind == PointKind.JUNCTION) {
                 // where cables join: a round box in the cable's colour
-                val jr = if (small) 3.5.dp.toPx() else 6.dp.toPx()
+                val jr0 = if (small) 3.5.dp.toPx() else 6.dp.toPx()
+                val jr = if (inactiveFocus) jr0 * 0.7f else jr0
                 val rc = plan.routes.firstOrNull { it.from == pp.point.id || it.to == pp.point.id }
-                drawCircle(if (ed.electricsShown && rc != null) mm2Color(rc.mm2) else ELECTRIC_RED, jr, o)
-                drawCircle(Color.White, jr * 0.45f, o)
-                drawCircle(if (on) accent else Color(0xFF30343C), jr, o, style = Stroke(if (on) 3.dp.toPx() else 1.2.dp.toPx()))
+                drawCircle((if (ed.electricsShown && rc != null) mm2Color(rc.mm2) else ELECTRIC_RED).copy(alpha = quiet), jr, o)
+                drawCircle(Color.White.copy(alpha = quiet), jr * 0.45f, o)
+                drawCircle((if (on) accent else Color(0xFF30343C)).copy(alpha = quiet), jr, o, style = Stroke(if (on) 3.dp.toPx() else 1.2.dp.toPx()))
                 continue
             }
             // lamps, sockets and switches small; boards and appliances larger
-            val big = pp.point.kind == PointKind.BOARD || pp.point.kind == PointKind.APPLIANCE || pp.point.kind == PointKind.RISER
-            val r = if (small) (if (big) 6.5 else 4.5).dp.toPx() else if (big) maxOf(9.dp.toPx(), 110 * ed.scale) else (65 * ed.scale).coerceIn(6.dp.toPx(), 11.dp.toPx())
-            val color = when (pp.point.kind) { PointKind.SOCKET -> Color(0xFFF08A24); PointKind.SWITCH -> Color(0xFF2F7FD6); PointKind.LAMP -> Color(0xFFFFD23F); PointKind.BOARD -> Color(0xFF8D97A5); PointKind.APPLIANCE -> Color(0xFFC0392B); PointKind.RISER -> Color(0xFF8E6CC9); PointKind.JUNCTION -> ELECTRIC_RED }
+            val big = pp.point.kind == PointKind.BOARD || pp.point.kind == PointKind.LOW_CURRENT_BOARD || pp.point.kind == PointKind.APPLIANCE || pp.point.kind == PointKind.RISER
+            val r0 = if (small) (if (big) 6.5 else 4.5).dp.toPx() else if (big) maxOf(9.dp.toPx(), 110 * ed.scale) else (65 * ed.scale).coerceIn(6.dp.toPx(), 11.dp.toPx())
+            val r = (if (inactiveFocus) r0 * 0.7f else r0) * if (pairCandidate) 1.45f else 1f
+            val color = when (pp.point.kind) {
+                PointKind.SOCKET -> Color(0xFFF08A24); PointKind.SWITCH -> Color(0xFF2F7FD6); PointKind.LAMP -> Color(0xFFFFD23F)
+                PointKind.BOARD -> Color(0xFF8D97A5); PointKind.LOW_CURRENT_BOARD -> Color(0xFF325A7A); PointKind.LOW_CURRENT_BOX -> Color(0xFF2E9E5B)
+                PointKind.APPLIANCE -> Color(0xFFC0392B); PointKind.RISER -> Color(0xFF8E6CC9); PointKind.JUNCTION -> ELECTRIC_RED
+            }
             if (ed.feeds == pp.point.id) {
                 // the board that feeds the point just placed
                 drawCircle(Color(0xFFFFC21A).copy(alpha = blink * 0.55f), r * 2.6f, o)
@@ -1945,24 +2259,20 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 }
             }
             // a switch with no lamps on it yet: a yellow ring blinks round it
-            if (pp.point.kind == PointKind.SWITCH && ed.electricsShown && !Circuits.hasLamps(plan, pp.point)) {
+            // While inspecting a circuit, only the selected/related switch may receive an attention ring.
+            if (pp.point.kind == PointKind.SWITCH && ed.electricsShown && related && !Circuits.hasLamps(plan, pp.point)) {
                 drawCircle(Color(0xFFFFC21A).copy(alpha = 0.25f + 0.5f * blink), r * 2.2f, o)
                 drawCircle(Color(0xFFE0A800).copy(alpha = blink), r * 2.2f, o, style = Stroke(2.5.dp.toPx()))
             }
-            // two-way switches: a dashed line between the pair
-            if (pp.point.kind == PointKind.SWITCH && ed.electricsShown) pp.point.pairId?.takeIf { it > pp.point.id }?.let { pid ->
-                placed.firstOrNull { it.point.id == pid }?.let { other ->
-                    drawLine(Color(0xFF2F7FD6), o, ed.toScreen(symbolAt(other)), 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
-                    label(tm, "⇄", Offset((o.x + ed.toScreen(symbolAt(other)).x) / 2, (o.y + ed.toScreen(symbolAt(other)).y) / 2), TextStyle(fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xFF2F7FD6))
-                }
-            }
-            drawCircle(color, r, o)
-            drawCircle(if (on) accent else Color(0xFF30343C), r, o, style = Stroke(if (on) 3.dp.toPx() else 1.2.dp.toPx()))
-            val ink = Color(0xFF30343C)
+            drawCircle(color.copy(alpha = quiet), r, o)
+            val border = if ((on || pairCandidate) && pp.point.kind == PointKind.SWITCH) Color(0xFFFFC21A) else if (on) accent else Color(0xFF30343C)
+            drawCircle(border.copy(alpha = quiet), r, o, style = Stroke(if (on) 3.dp.toPx() else 1.2.dp.toPx()))
+            val ink = Color(0xFF30343C).copy(alpha = quiet)
             when (pp.point.kind) {
                 PointKind.SOCKET -> { drawCircle(ink, r * 0.16f, Offset(o.x - r * 0.38f, o.y)); drawCircle(ink, r * 0.16f, Offset(o.x + r * 0.38f, o.y)) }
                 PointKind.SWITCH -> drawLine(ink, Offset(o.x - r * 0.35f, o.y + r * 0.45f), Offset(o.x + r * 0.35f, o.y - r * 0.45f), 2.dp.toPx())
-                PointKind.BOARD -> drawRect(ink, Offset(o.x - r * 0.45f, o.y - r * 0.5f), Size(r * 0.9f, r), style = Stroke(1.5.dp.toPx()))
+                PointKind.BOARD, PointKind.LOW_CURRENT_BOARD -> drawRect(ink, Offset(o.x - r * 0.45f, o.y - r * 0.5f), Size(r * 0.9f, r), style = Stroke(1.5.dp.toPx()))
+                PointKind.LOW_CURRENT_BOX -> drawCircle(Color.White.copy(alpha = quiet), r * 0.36f, o)
                 PointKind.RISER -> {
                     drawLine(Color.White, Offset(o.x, o.y - r * 0.55f), Offset(o.x, o.y + r * 0.55f), 2.dp.toPx())
                     drawLine(Color.White, Offset(o.x, o.y - r * 0.55f), Offset(o.x - r * 0.3f, o.y - r * 0.2f), 2.dp.toPx())
@@ -2044,7 +2354,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
         }
         // Select with one kind of thing to pick: the rest pales (while nothing is picked), that kind is marked out.
-        if (ed.tool == Tool.SELECT) ed.scope?.let { kind ->
+        if (ed.tool == Tool.SELECT && ed.selectOnly != ed.category) ed.scope?.let { kind ->
             if (sel == null) drawRect(Color(0xFFF7F7F3).copy(alpha = 0.55f), size = size)
             val fill = accent.copy(alpha = 0.3f)
             val line = Stroke(2.dp.toPx())
@@ -2162,7 +2472,7 @@ private fun toolOf(s: Sel): Tool = when (s) {
     is Sel.PlatformSel -> Tool.PLATFORM
     is Sel.FenceSel -> Tool.FENCE
     is Sel.PlaceSel -> Tool.PLACE
-    is Sel.PointSel, is Sel.RouteSel, is Sel.PointsSel, is Sel.FeedSel -> Tool.ELECTRIC
+    is Sel.PointSel, is Sel.RouteSel, is Sel.PointsSel, is Sel.FeedSel, is Sel.CrossCableSel -> Tool.ELECTRIC
     is Sel.ItemSel, is Sel.ModelSel -> Tool.INTERIOR
     is Sel.PipeSel -> Tool.SYSTEMS
     is Sel.PillarSel -> Tool.PILLAR
@@ -2323,16 +2633,29 @@ fun mm2Color(mm2: Double): Color = Color(when {
 })
 
 @Composable
-fun itemName(id: String): String = stringResource(when (id) {
+fun itemName(id: String): String {
+    val network = mapOf("router" to "Router", "network_switch" to "Network switch", "access_point" to "Wi‑Fi access point", "modem_ont" to "Modem / ONT",
+        "patch_panel" to "Patch panel", "network_rack" to "Network rack", "server_nas" to "Server / NAS", "nvr" to "NVR", "ip_camera" to "IP camera", "network_outlet" to "Network outlet")
+    network[id]?.let { return it }
+    return stringResource(when (id) {
     "bed" -> R.string.f_bed; "bed1" -> R.string.f_bed1; "sofa" -> R.string.f_sofa; "armchair" -> R.string.f_armchair
     "table" -> R.string.f_table; "chair" -> R.string.f_chair; "desk" -> R.string.f_desk; "wardrobe" -> R.string.f_wardrobe
     "tv" -> R.string.f_tv; "cabinet" -> R.string.f_cabinet; "fridge" -> R.string.f_fridge; "stove" -> R.string.f_stove
     "sink" -> R.string.f_sink; "washer" -> R.string.f_washer; "bath" -> R.string.f_bath; "stairs" -> R.string.f_stairs; "car" -> R.string.f_car; "fireplace" -> R.string.f_fireplace; "radiator" -> R.string.f_radiator
     "ac_out" -> R.string.f_ac_out; "ac_in" -> R.string.f_ac_in; "chimney" -> R.string.f_chimney; else -> R.string.f_toilet
-})
+    })
+}
 
 @Composable
-fun pointName(kind: PointKind): String = stringResource(when (kind) { PointKind.SOCKET -> R.string.socket; PointKind.SWITCH -> R.string.switch_; PointKind.LAMP -> R.string.lamp; PointKind.BOARD -> R.string.board; PointKind.APPLIANCE -> R.string.appliance; PointKind.RISER -> R.string.riser; PointKind.JUNCTION -> R.string.junction })
+fun pointName(kind: PointKind): String = when (kind) {
+    PointKind.LOW_CURRENT_BOARD -> "Low-current board"
+    PointKind.LOW_CURRENT_BOX -> "Communications box"
+    else -> stringResource(when (kind) {
+        PointKind.SOCKET -> R.string.socket; PointKind.SWITCH -> R.string.switch_; PointKind.LAMP -> R.string.lamp; PointKind.BOARD -> R.string.board
+        PointKind.APPLIANCE -> R.string.appliance; PointKind.RISER -> R.string.riser; PointKind.JUNCTION -> R.string.junction
+        PointKind.LOW_CURRENT_BOARD, PointKind.LOW_CURRENT_BOX -> error("handled above")
+    })
+}
 
 private fun DrawScope.grid(ed: EditorState) {
     val step = listOf(100f, 500f, 1000f, 5000f, 10000f).firstOrNull { it * ed.scale >= 10.dp.toPx() } ?: return
@@ -2380,6 +2703,8 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     var widthFor by remember { mutableStateOf<Set<Int>?>(null) }
     var heightFor by remember { mutableStateOf<Set<Int>?>(null) }
     var facingFor by remember { mutableStateOf<Set<Int>?>(null) }
+    /** Wall ids selected by an all-floors rectangle: floor → ids. */
+    var facingAcross by remember { mutableStateOf<Map<Int, Set<Int>>?>(null) }
     var facingSideStart by remember { mutableStateOf<Facings.Side?>(null) }
     var facingFence by remember { mutableStateOf(false) }
     var fenceWidth by remember { mutableStateOf(false) }
@@ -2416,6 +2741,26 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
             vm.commit(PlanOps.editWalls(plan, ids) { Facings.put(plan, it, rooms, side, f) })
         }
     }
+    facingAcross?.let { picked ->
+        val root0 = vm.root
+        val sample = picked.entries.firstOrNull()
+        if (root0 != null && sample != null) {
+            val basePlan = root0.floor(sample.key)
+            val baseRooms = Rooms.detect(basePlan)
+            val baseWalls = basePlan.walls.filter { it.id in sample.value }
+            FacingDialog(null, allowNone = true, sides = listOf(Facings.Side.OUTSIDE, Facings.Side.LEFT, Facings.Side.RIGHT, Facings.Side.BOTH),
+                current = { side -> baseWalls.firstNotNullOfOrNull { Facings.current(basePlan, it, baseRooms, side) } }, onDismiss = { facingAcross = null }) { side, f ->
+                facingAcross = null
+                var after: Plan = root0
+                for ((floorNo, ids) in picked) {
+                    val fl = after.floor(floorNo); val rs = Rooms.detect(fl)
+                    val changed = fl.copy(walls = fl.walls.map { w -> if (w.id in ids) Facings.put(fl, w, rs, side, f) else w })
+                    after = after.withFloor(floorNo, changed)
+                }
+                vm.commitHouse(after)
+            }
+        } else facingAcross = null
+    }
     val corner = (sel as? Sel.Corner)?.let { plan.node(it.id) }
     val room = (sel as? Sel.RoomSel)?.let { s -> rooms.firstOrNull { Geo.inside(s.at, it.polygon) } }
     val point = (sel as? Sel.PointSel)?.let { s -> plan.points.firstOrNull { it.id == s.id } }
@@ -2423,6 +2768,45 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     val laidText = stringResource(R.string.cables_laid); val noBoardText = stringResource(R.string.no_board_here); val joinedText = stringResource(R.string.all_joined)
     val relaidText = stringResource(R.string.cables_relaid)
     val feedLaidText = stringResource(R.string.feed_laid)
+    ed.sourcePickTo?.let { toId ->
+        val fromId = ed.sourcePickFrom
+        val load = fromId?.let { id -> plan.points.firstOrNull { it.id == id } }
+        val source = plan.points.firstOrNull { it.id == toId }
+        if (load == null || source == null) { ed.sourcePickFrom = null; ed.sourcePickTo = null }
+        else AlertDialog(
+            onDismissRequest = { ed.sourcePickFrom = null; ed.sourcePickTo = null },
+            title = { Text("Set source") },
+            text = { Text("${pointName(load.kind)} #${load.id} will be fed by ${pointName(source.kind)} #${source.id}.") },
+            confirmButton = { TextButton(onClick = {
+                val after = PlanOps.setPointSource(plan, load.id, source.id, ed.routeLevel)
+                vm.commit(after); ed.sel = Sel.PointSel(load.id)
+                DebugLog.add("electric: load #${load.id} source set to #${source.id}")
+                ed.sourcePickFrom = null; ed.sourcePickTo = null
+            }) { Text(stringResource(R.string.ok)) } },
+            dismissButton = { TextButton(onClick = { ed.sourcePickFrom = null; ed.sourcePickTo = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (ed.crossPickFloor) {
+        val root = vm.root
+        val from = ed.crossFrom
+        if (root == null || from == null) ed.crossPickFloor = false
+        else AlertDialog(
+            onDismissRequest = { ed.crossPickFloor = false; ed.crossFrom = null },
+            title = { Text("Cross-floor cable") },
+            text = {
+                Column {
+                    Text("Choose the floor containing the other board or communications box.")
+                    for (f in root.floorRange.filter { it != from.first }) TextButton(onClick = {
+                        ed.crossPickFloor = false
+                        vm.selectFloor(f)
+                        ed.toastText = "Tap the other board or communications box."
+                    }) { Text(floorName(f, root)) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { ed.crossPickFloor = false; ed.crossFrom = null }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {},
+        )
+    }
     // cables from the devices to their board, laid the short way along walls and through doors
     fun joinToBoard(ids: Collection<Int>) {
         val (after, n) = Autoroute.join(plan, ids, ed.routeLevel, vm.root, vm.floor)
@@ -2479,6 +2863,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
         t.replace(',', '.').toDoubleOrNull()?.let { vm.commit(PlanOps.updateModel(plan, model.copy(z = (it * 10).roundToInt().coerceIn(-5000, 50000)))) }
     }
     var editPoint by remember { mutableStateOf(false) }
+    var editSwitchLabel by remember { mutableStateOf(false) }
     var editItem by remember { mutableStateOf(false) }
     var itemH by remember { mutableStateOf(false) }
     var itemZ by remember { mutableStateOf(false) }
@@ -2503,6 +2888,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
     val pillar = (sel as? Sel.PillarSel)?.let { s -> plan.pillars.firstOrNull { it.id == s.id } }
     val feedSel = sel as? Sel.FeedSel
     val feed = feedSel?.let { fs -> vm.root?.let { Feeds.of(it, fs.toFloor, fs.toId) } }
+    val crossCable = (sel as? Sel.CrossCableSel)?.let { s -> vm.root?.crossCables?.firstOrNull { it.id == s.id } }
     var editPillarSize by remember { mutableStateOf(false) }
     // the floor below's pillars, for putting ours exactly over them
     val belowPillarsPanel = vm.root?.let { r -> (vm.floor - 1).takeIf { vm.floor != SITE && it in r.floorRange }?.let { r.floor(it).pillars } }.orEmpty()
@@ -2570,6 +2956,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
         vm.commit(plan.copy(routes = plan.routes.map { if (it.id in ids) it.copy(num = n) else it }))
     }
     var boardSettings by remember { mutableStateOf(false) }
+    var boardLoads by remember { mutableStateOf(false) }
     if (boardSettings && point != null && point.kind == PointKind.BOARD) {
         val root = vm.root ?: plan
         val me = Boards.all(root).firstOrNull { it.floor == vm.floor && it.point.id == point.id } ?: Boards.Ref(vm.floor, point, 0)
@@ -2615,6 +3002,38 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
             confirmButton = { TextButton(onClick = { boardSettings = false }) { Text(stringResource(R.string.ok)) } },
         )
     }
+    if (boardLoads && point != null && point.kind == PointKind.BOARD) {
+        val root = vm.root ?: plan
+        val me = Boards.all(root).firstOrNull { it.floor == vm.floor && it.point.id == point.id } ?: Boards.Ref(vm.floor, point, 0)
+        val ru = lang == "ru"
+        val source = Boards.all(root).firstOrNull { it.key == point.source }
+        val bom = Materials.boardBom(root, me, ru)
+        val sent = com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(root, me, ru))
+        AlertDialog(
+            onDismissRequest = { boardLoads = false },
+            title = { Text(Boards.name(me, ru)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Source: " + (source?.let { Boards.name(it, ru) } ?: stringResource(R.string.board_mains)), style = MaterialTheme.typography.bodyMedium)
+                    Text("Loads", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+                    val rooms = sent?.rooms.orEmpty().filter { it.loads.isNotEmpty() }
+                    if (rooms.isEmpty()) Text("No loads assigned to this board.")
+                    for (room in rooms) {
+                        Text(room.name.ifBlank { room.zone.ifBlank { "Area" } }, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge)
+                        for (load in room.loads) {
+                            val kind = when (load.kind) { com.dawoyan.elektronik.core.LoadKind.LIGHTS -> "Lights"; com.dawoyan.elektronik.core.LoadKind.SOCKETS -> "Sockets"; else -> "Load" }
+                            Text("• " + (load.name.takeIf { it.isNotBlank() }?.let { "$kind · $it" } ?: kind) + " ×${load.count}")
+                        }
+                    }
+                    Text("Cable lengths", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+                    for (line in bom.lines) Text("${line.name}: ${num(line.meters, 1)} m")
+                    Text("Subtotal: ${num(bom.lines.sumOf { it.meters }, 1)} m", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge)
+                    for (c in bom.cables) Text("${c.cores}×${mm2Text(c.mm2)} mm²: ${num(c.net, 1)} m net · ${c.meters} m with reserve")
+                }
+            },
+            confirmButton = { TextButton(onClick = { boardLoads = false }) { Text(stringResource(R.string.ok)) } },
+        )
+    }
     var editBoardNum by remember { mutableStateOf(false) }
     var editCableLabel by remember { mutableStateOf(false) }
     if (editBoardNum && point != null) TextDialog(stringResource(R.string.board), stringResource(R.string.board_number), if (point.num > 0) point.num.toString() else "", numeric = true,
@@ -2623,58 +3042,79 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
         onDismiss = { editCableLabel = false }) { t -> editCableLabel = false; vm.commit(PlanOps.updateRoute(plan, route.copy(label = t.trim()))) }
     if (editBoardName && point != null) TextDialog(stringResource(R.string.board), stringResource(R.string.board_name), point.name,
         onDismiss = { editBoardName = false }) { t -> editBoardName = false; vm.commit(PlanOps.updatePoint(plan, point.copy(name = t.trim()))) }
+    if (ed.electricPickDialog) AlertDialog(
+        onDismissRequest = { ed.electricPickDialog = false },
+        title = { Text("Select electrical items") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Leave checked only the kinds you want to select.", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().clickable { ed.electricPickCables = !ed.electricPickCables }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(ed.electricPickCables, null); Text("Cables")
+                }
+                for (kind in PointKind.entries) Row(Modifier.fillMaxWidth().clickable {
+                    ed.electricPickKinds = if (kind in ed.electricPickKinds) ed.electricPickKinds - kind else ed.electricPickKinds + kind
+                }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(kind in ed.electricPickKinds, null); Text(pointName(kind))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { ed.electricPickDialog = false }) { Text(stringResource(R.string.ok)) } },
+    )
 
     Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
       Column {
         // What the current tool places: always in view, also while something is selected.
-        if (ed.tool in BUILD || ed.tool == Tool.ELECTRIC || ed.tool == Tool.INTERIOR || ed.tool == Tool.SYSTEMS || ed.tool == Tool.SELECT) {
+        if (!ed.browse && (ed.tool in BUILD || ed.tool == Tool.ELECTRIC || ed.tool == Tool.INTERIOR || ed.tool == Tool.YARD || ed.tool == Tool.SYSTEMS || ed.tool == Tool.SELECT)) {
             Row(Modifier.fillMaxWidth().hScroll().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // ✋ Select: pick and move, drag handles, change; the rest of the row adds new things of this menu
+                val rowTool = if (ed.tool == Tool.SELECT) ed.category else ed.tool
+                FilterChip(ed.tool == Tool.SELECT && ed.moveMode, onClick = {
+                    val on = !(ed.tool == Tool.SELECT && ed.moveMode)
+                    finishDrawing(vm, ed)
+                    ed.tool = Tool.SELECT; ed.selectOnly = ed.category; ed.moveMode = on; ed.idle = false
+                    ed.pointKind = null; ed.cableMode = false; ed.routeFrom = null; ed.linking = null
+                    ed.itemKind = null; ed.yardKind = null; ed.systemMode = ""; ed.roadArea = false; vm.assetToPlace = null
+                    if (!on) ed.area = false
+                }, label = { Text("✋ " + stringResource(R.string.tool_select)) })
+                if (ed.tool == Tool.SELECT && ed.moveMode && ed.category == Tool.WALL) AreaChip(ed)
+                Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant).align(Alignment.CenterVertically))
                 when {
-                    ed.tool == Tool.SELECT -> {
-                        // what Select may pick: everything, or only one kind of thing
-                        if (ed.scope == Tool.WALL || ed.scope == Tool.PILLAR) AreaChip(ed)
-                        Text(stringResource(R.string.sel_only), Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
-                        for ((t, label) in listOf(Tool.WALL to R.string.tool_build, Tool.PILLAR to R.string.pillars, Tool.ROOM to R.string.tool_room, Tool.DOOR to R.string.sel_doors,
-                            Tool.STAIRS to R.string.stairs, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fences, Tool.ROAD to R.string.road, Tool.PLACE to R.string.place,
-                            Tool.ELECTRIC to R.string.tool_electric, Tool.INTERIOR to R.string.tool_interior, Tool.SYSTEMS to R.string.tool_systems))
-                            FilterChip(ed.scope == t, onClick = { ed.selectOnly = t; ed.sel = null; ed.lastTap = null }, label = { Text(stringResource(label)) })
-                    }
-                    ed.tool in BUILD && ed.tool != Tool.FENCE && ed.tool != Tool.ROAD -> {
-                      if (ed.tool == Tool.WALL || ed.tool == Tool.PILLAR) AreaChip(ed)
+                    rowTool in BUILD && rowTool != Tool.FENCE && rowTool != Tool.ROAD -> {
+                      if (ed.tool == Tool.PILLAR) AreaChip(ed)
                       // a gate: which kind first, then a tap in a wall or a fence puts it there
                       if (ed.tool == Tool.GATE) {
                         for (k in GateKind.entries) FilterChip(ed.gateKind == k, onClick = { ed.gateKind = k }, label = { Text(gateName(k)) })
                         Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant).align(Alignment.CenterVertically))
                       }
                       for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.PILLAR to R.string.pillar, Tool.ROOM to R.string.tool_room, Tool.DOOR to R.string.door, Tool.WINDOW to R.string.window, Tool.GATE to R.string.gate, Tool.STAIRS to R.string.stairs, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fence, Tool.ROAD to R.string.road, Tool.PLACE to R.string.place))
-                        FilterChip(ed.tool == t && !ed.idle, onClick = { finishDrawing(vm, ed); ed.tool = t; ed.idle = false; if (t != Tool.WALL && t != Tool.PILLAR) ed.area = false }, label = { Text(stringResource(label)) })
+                        FilterChip(ed.tool == t && !ed.idle, onClick = { finishDrawing(vm, ed); ed.tool = t; ed.idle = false; ed.moveMode = false; if (t != Tool.PILLAR) ed.area = false }, label = { Text(stringResource(label)) })
                     }
-                    ed.tool == Tool.ROAD -> {
+                    rowTool == Tool.ROAD -> {
                         // what the road is made of and how wide, then tap its turns
                         for (k in Surface.entries) FilterChip(ed.surface == k, onClick = { ed.surface = k }, label = { Text(surfaceName(k)) },
                             leadingIcon = { Box(Modifier.size(10.dp).background(Color(0xFF000000 or k.color.toLong()), androidx.compose.foundation.shape.CircleShape)) })
-                        ChipMenu("↔ " + cm(ed.roadWidth.toDouble()) + " ▾", listOf(1000, 1500, 2500, 3500, 4500, 6000).map { cm(it.toDouble()) }) { k -> ed.roadWidth = listOf(1000, 1500, 2500, 3500, 4500, 6000)[k] }
+                        FilterChip(!ed.roadArea, onClick = { ed.roadArea = false }, label = { Text(stringResource(R.string.route)) })
+                        FilterChip(ed.roadArea, onClick = { ed.roadArea = true }, label = { Text(stringResource(R.string.area_shape)) })
+                        if (!ed.roadArea) ChipMenu("↔ " + cm(ed.roadWidth.toDouble()) + " ▾", listOf(1000, 1500, 2500, 3500, 4500, 6000).map { cm(it.toDouble()) }) { k -> ed.roadWidth = listOf(1000, 1500, 2500, 3500, 4500, 6000)[k] }
                         for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.GATE to R.string.gate, Tool.FENCE to R.string.fence, Tool.ROAD to R.string.road))
                             FilterChip(ed.tool == t, onClick = { finishDrawing(vm, ed); ed.tool = t; ed.idle = false }, label = { Text(stringResource(label)) })
                     }
-                    ed.tool == Tool.FENCE -> {
+                    rowTool == Tool.FENCE -> {
                         for ((t, label) in listOf(Tool.WALL to R.string.tool_wall, Tool.GATE to R.string.gate, Tool.ROOF to R.string.roof, Tool.PLATFORM to R.string.platform, Tool.FENCE to R.string.fence, Tool.ROAD to R.string.road))
                             FilterChip(ed.tool == t, onClick = { finishDrawing(vm, ed); ed.tool = t; ed.idle = false }, label = { Text(stringResource(label)) })
                         for (k in FenceKind.entries) FilterChip(ed.fenceKind == k, onClick = { ed.fenceKind = k },
                             label = { Text(fenceName(k)) }, leadingIcon = { Box(Modifier.size(10.dp).background(Color(0xFF000000 or k.color.toLong()), androidx.compose.foundation.shape.CircleShape)) })
                     }
-                    ed.tool == Tool.SYSTEMS -> {
-                        LabelsChip(vm)
+                    rowTool == Tool.SYSTEMS -> {
                         for (k in SystemKind.entries) FilterChip(ed.systemMode == "pipe" && ed.system == k, onClick = { ed.system = k; ed.systemMode = "pipe"; ed.pipePts = emptyList() },
                             label = { Text(systemName(k)) }, leadingIcon = { Box(Modifier.size(10.dp).background(Color(0xFF000000 or k.color.toLong()), androidx.compose.foundation.shape.CircleShape)) })
                         FilterChip(ed.systemMode == "radiator", onClick = { ed.systemMode = "radiator"; ed.pipePts = emptyList() }, label = { Text(stringResource(R.string.f_radiator)) })
                         FilterChip(ed.systemMode == "warm", onClick = { ed.systemMode = "warm"; ed.pipePts = emptyList() }, label = { Text(stringResource(R.string.warm_floor)) })
                     }
-                    ed.tool == Tool.ELECTRIC -> {
-                        LabelsChip(vm)
+                    rowTool == Tool.ELECTRIC -> {
                         FilterChip(Layer.ELECTRIC !in vm.hidden, onClick = { vm.hidden = if (Layer.ELECTRIC in vm.hidden) vm.hidden - Layer.ELECTRIC else vm.hidden + Layer.ELECTRIC },
                             label = { Text("⚡") }, leadingIcon = { Icon(if (Layer.ELECTRIC in vm.hidden) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, Modifier.size(16.dp)) })
-                        for (k in listOf(PointKind.SOCKET, PointKind.SWITCH, PointKind.LAMP, PointKind.APPLIANCE, PointKind.BOARD, PointKind.RISER))
+                        for (k in listOf(PointKind.SOCKET, PointKind.SWITCH, PointKind.LAMP, PointKind.APPLIANCE, PointKind.BOARD, PointKind.LOW_CURRENT_BOARD, PointKind.LOW_CURRENT_BOX, PointKind.RISER, PointKind.JUNCTION))
                             FilterChip(!ed.cableMode && ed.pointKind == k, onClick = { ed.pointKind = if (!ed.cableMode && ed.pointKind == k) null else k; ed.cableMode = false; ed.routeFrom = null; ed.linking = null }, label = { Text(pointName(k)) })
                         FilterChip(ed.cableMode, onClick = { finishDrawing(vm, ed); ed.cableMode = !ed.cableMode; ed.pointKind = null; ed.routeFrom = null; ed.routeVia = emptyList(); ed.linking = null; ed.sel = null },
                             label = { Text(stringResource(R.string.cable)) }, leadingIcon = { Icon(Icons.Default.Cable, null) })
@@ -2682,9 +3122,14 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     }
                     else -> {
                         // indoors (furniture by group) or the yard (canopies, gazebo…), chosen here; the ground opens on the yard
-                        val outside = ed.outdoor ?: (vm.floor == SITE)
+                        val outside = rowTool == Tool.YARD || ed.outdoor ?: (vm.floor == SITE)
                         FilterChip(!outside, onClick = { ed.outdoor = false; ed.yardKind = null }, label = { Text("🛋 " + stringResource(R.string.tool_interior)) })
                         FilterChip(outside, onClick = { ed.outdoor = true; ed.itemKind = null }, label = { Text("🌳 " + stringResource(R.string.yard)) })
+                        // Keep the primary Backyard action at the start of the row; it must never be hidden after assets.
+                        if (rowTool == Tool.YARD) FilterChip(false, onClick = {
+                            finishDrawing(vm, ed); ed.roadArea = true; ed.surface = Surface.GRASS; ed.yardKind = null; ed.itemKind = null
+                            DebugLog.add("Backyard draw mode: grass polygon on SITE")
+                        }, label = { Text("✏ " + stringResource(R.string.draw_grass_area)) })
                         Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant))
                         // the library of 3D assets (from Idea 3D or files): choose one and the floor, then tap where it goes
                         val placing = vm.assetToPlace
@@ -2692,9 +3137,20 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                             label = { Text(if (placing != null) "✓ " + placing.name else "📦 " + stringResource(R.string.assets_3d) + " ▾", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.widthIn(max = 200.dp))
                         if (outside) {
-                            // a yard construction: its settings first, then a tap on the plan puts it there
-                            for (k in YardKind.entries) FilterChip(ed.yardKind == k, onClick = { if (ed.yardKind == k) { ed.yardKind = null; ed.yardSpec = null } else ed.yardSetup = k },
-                                label = { Text(yardIcon(k) + " " + yardName(k)) })
+                            // Exterior objects are deliberately grouped: greenery first, then built yard pieces.
+                            val green = listOf(YardKind.TREE, YardKind.POPLAR, YardKind.CYPRESS, YardKind.ROCK)
+                            // GREEN_AREA is kept only to open older saved plans; new lawns are drawn as closed shapes.
+                            val built = YardKind.entries.filter { it !in green && it != YardKind.GREEN_AREA }
+                            @Composable fun yardMenu(label: String, kinds: List<YardKind>) = ChipMenu(
+                                (ed.yardKind?.takeIf { it in kinds }?.let { "✓ " + yardName(it) } ?: label) + " ▾",
+                                kinds.map { yardIcon(it) + " " + yardName(it) + if (ed.yardKind == it) " ✓" else "" },
+                            ) { i -> ed.yardSetup = kinds[i] }
+                            yardMenu("🌿 " + stringResource(R.string.g_greenery), green)
+                            FilterChip(false, onClick = {
+                                finishDrawing(vm, ed)
+                                ed.tool = Tool.YARD; ed.roadArea = true; ed.surface = Surface.GRASS; ed.outdoor = true
+                            }, label = { Text("✏ " + stringResource(R.string.draw_grass_area)) })
+                            yardMenu("🏡 " + stringResource(R.string.g_yard_build), built)
                             for (id in Catalog.outdoor) FilterChip(ed.itemKind == id, onClick = { ed.itemKind = if (ed.itemKind == id) null else id; ed.yardKind = null }, label = { Text((if (id == "car") "🚗 " else "❄ ") + itemName(id)) })
                         } else {
                             // the room's usual things in groups, each a short list
@@ -2711,7 +3167,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
         }
         // nothing chosen: no row (the hints flash on the plan instead)
         val group = sel as? Sel.GroupSel
-        val idle = group == null && manyWalls == null && road == null && feed == null && model == null && pillar == null && route == null && wall == null && corner == null && room == null && point == null && roof == null && platform == null && fence == null &&
+        val idle = group == null && manyWalls == null && road == null && feed == null && crossCable == null && model == null && pillar == null && route == null && wall == null && corner == null && room == null && point == null && roof == null && platform == null && fence == null &&
             pipe == null && stair == null && place == null && opening == null && item == null && picked == null && ed.pipePts.isEmpty() && !(ed.tool == Tool.ELECTRIC && ed.cableMode)
         if (!idle) Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
@@ -2741,12 +3197,39 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     PropsRow(Modifier) {
                         AssistChip(onClick = { joinToBoard(picked.map { it.id }) }, label = { Text(stringResource(R.string.join_board)) },
                             leadingIcon = { Icon(Icons.Default.Bolt, null, Modifier.size(16.dp)) })
+                        // Several loads in one room (for example a boiler room) often belong to a sub-board.  Give
+                        // the whole picked set that board in one action and re-lay their runs there, so a board export
+                        // cannot accidentally include them under the nearest/source board.
+                        val root = vm.root ?: plan
+                        val boards = Boards.all(root)
+                        if (boards.size > 1) {
+                            val electrical = picked.filter { Circuits.kindOf(it.kind) != null }
+                            if (electrical.isNotEmpty()) {
+                                val common = electrical.map { it.board }.distinct().singleOrNull()
+                                val auto = stringResource(R.string.board_auto)
+                                ChipMenu("⚡ " + (common?.let { key -> boards.firstOrNull { it.key == key }?.let { Boards.name(it, lang == "ru") } } ?: auto),
+                                    listOf("⚡ $auto" + (if (common == null) " ✓" else "")) + boards.map { b -> "⚡ " + Boards.name(b, lang == "ru") + if (common == b.key) " ✓" else "" }) { i ->
+                                    val key = if (i == 0) null else boards[i - 1].key
+                                    val changed = plan.copy(points = plan.points.map { p -> if (p.id in electrical.map { it.id }) p.copy(board = key) else p })
+                                    val rootWithChoice = root.withFloor(vm.floor, changed)
+                                    val rerouted = Autoroute.rewire(changed, electrical.map { it.id }, ed.routeLevel, rootWithChoice, vm.floor)
+                                    vm.commit(rerouted)
+                                    DebugLog.add("electric: assigned ${electrical.map { it.id }} to board=" + (key?.let { k -> boards.firstOrNull { it.key == k }?.let { Boards.name(it, lang == "ru") } } ?: "auto"))
+                                }
+                            }
+                        }
                         val ids = picked.map { it.id }.toSet()
-                        val pts = picked.map { P(it.x.toDouble(), it.y.toDouble()) }
-                        val row = Arrange.isRow(pts)
-                        for ((how, label) in (if (row) listOf(Arrange.Align.MIN to R.string.al_top, Arrange.Align.MID to R.string.al_middle, Arrange.Align.MAX to R.string.al_bottom)
-                            else listOf(Arrange.Align.MIN to R.string.al_left, Arrange.Align.MID to R.string.al_center, Arrange.Align.MAX to R.string.al_right)) + (Arrange.Align.OLDEST to R.string.al_oldest))
-                            AssistChip(onClick = { vm.commit(Arrange.alignPoints(plan, ids, how)) }, label = { Text(stringResource(label)) })
+                        val pointAligns = listOf(
+                            Triple(Arrange.Align.MIN, Arrange.Axis.X, R.string.al_left),
+                            Triple(Arrange.Align.MID, Arrange.Axis.X, R.string.al_center),
+                            Triple(Arrange.Align.MAX, Arrange.Axis.X, R.string.al_right),
+                            Triple(Arrange.Align.MIN, Arrange.Axis.Y, R.string.al_top),
+                            Triple(Arrange.Align.MID, Arrange.Axis.Y, R.string.al_middle),
+                            Triple(Arrange.Align.MAX, Arrange.Axis.Y, R.string.al_bottom),
+                        )
+                        for ((how, axis, label) in pointAligns)
+                            AssistChip(onClick = { vm.commit(Arrange.alignPoints(plan, ids, how, axis)) }, label = { Text(stringResource(label)) })
+                        AssistChip(onClick = { vm.commit(Arrange.alignPoints(plan, ids, Arrange.Align.OLDEST)) }, label = { Text(stringResource(R.string.al_oldest)) })
                         if (picked.size >= 3) AssistChip(onClick = { vm.commit(Arrange.spacePoints(plan, ids)) }, label = { Text(stringResource(R.string.al_even)) })
                         val lamps = picked.filter { it.kind == PointKind.LAMP }
                         if (lamps.isNotEmpty()) FilterChip(ed.groupFor != null, onClick = { ed.groupFor = if (ed.groupFor != null) null else lamps.map { it.id }.toSet() },
@@ -2765,6 +3248,8 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     }
                     // the cable itself: wire cross-section and how many wires
                     PropsRow(Modifier) {
+                        FilterChip(ed.editRouteId == route.id, onClick = { ed.editRouteId = if (ed.editRouteId == route.id) null else route.id },
+                            label = { Text(if (ed.editRouteId == route.id) "Editing" else "Edit") }, leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
                         // the line's number on its board (set it, or leave it numbered in order); the name is optional
                         val lineNo = remember(plan) { Circuits.numbers(plan) }[route.id]
                         AssistChip(onClick = { editLineNo = true }, label = { Text("№ " + (lineNo?.toString() ?: "–")) })
@@ -2783,12 +3268,8 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     val ru = lang == "ru"
                     val r0 = vm.root
                     fun change(f: (ElPoint) -> ElPoint) { r0?.let { vm.commitHouse(Feeds.setBoard(it, feedSel.toFloor, feedSel.toId, f)) } }
-                    Column(Modifier.widthIn(max = 150.dp)) {
-                        Text(stringResource(R.string.feed_cable), style = MaterialTheme.typography.titleSmall)
-                        Text(Boards.name(feed.from, ru) + " → " + Boards.name(feed.to, ru), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(num(feed.across / 1000.0, 1) + " + ↕" + num(feed.vertical / 1000.0, 1) + " = " + num(feed.length / 1000.0, 1) + " " + stringResource(R.string.m),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text("↕ " + Boards.name(feed.from, ru) + " → " + Boards.name(feed.to, ru) + " · " + num(feed.length / 1000.0, 1) + " " + stringResource(R.string.m),
+                        Modifier.widthIn(max = 210.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     PropsRow(Modifier.padding(start = 8.dp)) {
                         ChipMenu("${feed.cores}×${mmTxt(feed.mm2)} " + stringResource(R.string.mm2), Feeds.SIZES.map { "${feed.cores}×" + mmTxt(it) + " " + stringResource(R.string.mm2) }) { i ->
                             change { it.copy(feedMm2 = Feeds.SIZES[i]) } }
@@ -2806,6 +3287,15 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     // taken away: the board is fed from the mains again
                     IconButton(onClick = { ed.sel = null; change { it.copy(source = null, feedVia = emptyList()) } }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
+                crossCable != null -> {
+                    val root = vm.root
+                    val total = root?.let { (CrossCables.horizontal(it, crossCable) + CrossCables.vertical(it, crossCable)) / 1000.0 } ?: 0.0
+                    Text("↕ " + crossCable.cable.name.replace('_', ' ') + " · " + num(total, 1) + " " + stringResource(R.string.m),
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    IconButton(onClick = { root?.let { vm.commitHouse(it.copy(crossCables = it.crossCables.filter { c -> c.id != crossCable.id })) }; ed.sel = null }) {
+                        Icon(Icons.Default.Delete, stringResource(R.string.delete))
+                    }
+                }
                 group != null -> {
                     // corners or pillars picked by a rectangle: lined up as a row (top / middle / bottom) or a column
                     // (left / middle / right), spaced evenly, corners in straight runs taken out
@@ -2816,7 +3306,6 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     val across = group.others.isNotEmpty() && house != null
                     val picks = if (across) group.others + (vm.floor to (group.nodes to group.pillars)) else emptyMap()
                     val total = pts.size + group.otherCount
-                    val row = if (across) Arrange.isRowAcross(house!!, picks) else Arrange.isRow(pts)
                     fun set(after: Plan) {
                         vm.commit(after)
                         if (!pillars) ed.sel = group.copy(nodes = group.nodes.filter { after.node(it) != null }.toSet()).takeIf { it.nodes.size + it.otherCount > 0 }
@@ -2826,16 +3315,22 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         if (across) Text("↕ " + stringResource(R.string.n_floors, picks.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     PropsRow(Modifier.padding(start = 8.dp)) {
-                        if (total >= 2) for ((how, label) in (if (row) listOf(Arrange.Align.MIN to R.string.al_top, Arrange.Align.MID to R.string.al_middle, Arrange.Align.MAX to R.string.al_bottom)
-                            else listOf(Arrange.Align.MIN to R.string.al_left, Arrange.Align.MID to R.string.al_center, Arrange.Align.MAX to R.string.al_right)) + (Arrange.Align.OLDEST to R.string.al_oldest))
+                        if (total >= 2) for ((how, axis, label) in listOf(
+                            Triple(Arrange.Align.MIN, Arrange.Axis.X, R.string.al_left),
+                            Triple(Arrange.Align.MID, Arrange.Axis.X, R.string.al_center),
+                            Triple(Arrange.Align.MAX, Arrange.Axis.X, R.string.al_right),
+                            Triple(Arrange.Align.MIN, Arrange.Axis.Y, R.string.al_top),
+                            Triple(Arrange.Align.MID, Arrange.Axis.Y, R.string.al_middle),
+                            Triple(Arrange.Align.MAX, Arrange.Axis.Y, R.string.al_bottom),
+                        ))
                             AssistChip(onClick = {
                                 if (across) {
                                     // lined up on every floor picked, one line for them all
-                                    val after = Arrange.alignAcross(house!!, picks, how)
+                                    val after = Arrange.alignAcross(house!!, picks, how, axis)
                                     vm.commitHouse(after)
                                     if (!pillars) ed.sel = group.copy(nodes = group.nodes.filter { after.floor(vm.floor).node(it) != null }.toSet(),
                                         others = group.others.mapValues { (f, s) -> s.first.filter { after.floor(f).node(it) != null }.toSet() to s.second })
-                                } else set(if (pillars) Arrange.alignPillars(plan, group.pillars, how) else Arrange.alignNodes(plan, group.nodes, how))
+                                } else set(if (pillars) Arrange.alignPillars(plan, group.pillars, how, axis) else Arrange.alignNodes(plan, group.nodes, how, axis))
                             }, label = { Text(stringResource(label)) })
                         if (pts.size >= 3) AssistChip(onClick = { set(if (pillars) Arrange.spacePillars(plan, group.pillars) else Arrange.spaceNodes(plan, group.nodes)) }, label = { Text(stringResource(R.string.al_even)) })
                         // with all floors picked these work on every floor picked, else on this one
@@ -2853,6 +3348,17 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         // the walls between the corners picked, to change them together
                         if (!pillars) plan.walls.filter { it.a in group.nodes && it.b in group.nodes }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { ws ->
                             AssistChip(onClick = { ed.sel = if (ws.size == 1) Sel.WallSel(ws.first()) else Sel.WallsSel(ws) }, label = { Text("▭ " + wallsText.format(ws.size)) })
+                        }
+                        // Material is a house-level edit: keep the wall ids for every selected floor.
+                        // The old wall chip above deliberately remains a normal per-floor selection.
+                        if (!pillars && across) {
+                            val wallPicks = picks.mapNotNull { (floorNo, selected) ->
+                                val ids = house!!.floor(floorNo).walls
+                                    .filter { it.a in selected.first && it.b in selected.first }
+                                    .map { it.id }.toSet()
+                                (floorNo to ids).takeIf { ids.isNotEmpty() }
+                            }.toMap()
+                            if (wallPicks.isNotEmpty()) FacingChip(null, mixed = false) { facingAcross = wallPicks }
                         }
                         // corners onto the pillars' grid lines (every floor picked)
                         if (!pillars) AssistChip(onClick = {
@@ -2956,11 +3462,31 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     IconButton(onClick = { editRoom = true }) { Icon(Icons.Default.Edit, stringResource(R.string.edit)) }
                 }
                 point != null -> {
-                    Text(pointName(point.kind), style = MaterialTheme.typography.titleSmall)
+                    val pointTitle = if (point.kind == PointKind.BOARD) {
+                        val root = vm.root ?: plan
+                        val own = Boards.all(root).firstOrNull { it.floor == vm.floor && it.point.id == point.id } ?: Boards.Ref(vm.floor, point, 0)
+                        pointName(point.kind) + ": " + Boards.name(own, lang == "ru")
+                    } else pointName(point.kind)
+                    Text(pointTitle, style = MaterialTheme.typography.titleSmall)
+                    if (CrossCables.endpoint(point) && vm.root != null) {
+                        fun cableName(c: CommCable) = when (c) {
+                            CommCable.POWER -> "Power"; CommCable.CAT5E -> "Cat5e"; CommCable.CAT6 -> "Cat6"; CommCable.CAT6A -> "Cat6A"
+                            CommCable.FIBER -> "Fiber"; CommCable.COAX -> "Coax"; CommCable.ALARM -> "Alarm"; CommCable.INTERCOM -> "Intercom"
+                        }
+                        PropsRow(Modifier.padding(start = 8.dp)) {
+                            ChipMenu("↕ " + when (ed.crossLevel) { CrossLevel.CEILING -> "Ceiling"; CrossLevel.FLOOR -> "Floor"; CrossLevel.WALL -> "Wall" },
+                                listOf("Ceiling", "Floor", "Wall")) { ed.crossLevel = CrossLevel.entries[it] }
+                            ChipMenu(cableName(ed.crossCable), CommCable.entries.map(::cableName)) { ed.crossCable = CommCable.entries[it] }
+                            AssistChip(onClick = {
+                                if (point.kind in setOf(PointKind.LOW_CURRENT_BOARD, PointKind.LOW_CURRENT_BOX) && ed.crossCable == CommCable.POWER) ed.crossCable = CommCable.CAT6
+                                ed.crossFrom = vm.floor to point.id; ed.crossPickFloor = true
+                            }, label = { Text("↕ Other floor") })
+                        }
+                    }
                     if (point.kind == PointKind.JUNCTION) {
                         Text(stringResource(R.string.junction_hint), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else if (point.kind == PointKind.RISER) {
-                        Text(stringResource(R.string.riser_hint), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("↕", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                         BoardLinesChip(plan, point)
                     } else if (point.kind == PointKind.APPLIANCE) {
                         AssistChip(onClick = { editAppliance = true }, label = {
@@ -2971,6 +3497,10 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     } else if (point.kind == PointKind.BOARD) {
                         val root = vm.root ?: plan
                         val me = Boards.all(root).firstOrNull { it.floor == vm.floor && it.point.id == point.id } ?: Boards.Ref(vm.floor, point, 0)
+                        val ownBom = Materials.boardBom(root, me, lang == "ru")
+                        val ownProject = com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(root, me, lang == "ru"))
+                        val ownLoads = ownProject?.rooms.orEmpty().sumOf { room -> room.loads.sumOf { it.count } }
+                        Text("Loads: $ownLoads · Cable: ${num(ownBom.lines.sumOf { it.meters }, 1)} m", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         PropsRow(Modifier.padding(start = 8.dp)) {
                             // board settings: where it is fed from (the mains or another board) and the feed cable
                             val src = Boards.all(root).firstOrNull { it.key == point.source }
@@ -2980,21 +3510,35 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                                 leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
                             AssistChip(onClick = { editBoardNum = true }, label = { Text("№ " + (if (point.num > 0) point.num else (me?.index ?: 0) + 1)) }, modifier = Modifier.padding(start = 6.dp))
                             BoardLinesChip(plan, point)
+                            AssistChip(onClick = { boardLoads = true }, label = { Text("Loads · ${Materials.boardBom(root, me, lang == "ru").lines.size}") }, modifier = Modifier.padding(start = 6.dp))
                             me?.let { m -> AssistChip(onClick = { boardExports.sendBoard(m) }, label = { Text("⇢ elektronik") }, modifier = Modifier.padding(start = 6.dp)) }
                             AssistChip(onClick = { editPoint = true }, label = { Text("↕ " + cm(point.height.toDouble())) }, modifier = Modifier.padding(start = 6.dp))
                         }
                     } else if (point.kind == PointKind.LAMP) {
                         PropsRow(Modifier.padding(start = 8.dp)) {
                             AssistChip(onClick = { editPoint = true }, label = { Text("${point.watts} " + stringResource(R.string.watt)) })
+                            point.sourceId?.let { id -> plan.points.firstOrNull { it.id == id } }?.let { source ->
+                                AssistChip(onClick = { }, label = { Text("← " + pointName(source.kind) + " #${source.id}") }, modifier = Modifier.padding(start = 6.dp))
+                            }
                             // what it is switched by: a switch (nearest first) or straight from a breaker in the board
                             val sws = plan.points.filter { it.kind == PointKind.SWITCH }.sortedBy { kotlin.math.abs(it.x - point.x) + kotlin.math.abs(it.y - point.y) }
                             val swName = stringResource(R.string.switch_); val fromBoard = stringResource(R.string.lamp_from_board)
-                            fun swLabel(sw: ElPoint) = swName + " #" + sw.id + (if (sw.pairId != null) " ⇄" else "") + " · " + num(Math.hypot((sw.x - point.x).toDouble(), (sw.y - point.y).toDouble()) / 1000, 1) + " m"
+                            fun switchId(sw: ElPoint): String {
+                                val root = vm.root ?: plan
+                                val b = Boards.of(root, Boards.all(root), vm.floor, sw)
+                                val bn = b?.point?.num?.takeIf { it > 0 } ?: b?.index?.plus(1) ?: 1
+                                return "B$bn-S${sw.id}"
+                            }
+                            fun swLabel(sw: ElPoint) = switchId(sw) + (sw.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
+                                (if (sw.pairId != null) " ⇄" else "") + " · " + num(Math.hypot((sw.x - point.x).toDouble(), (sw.y - point.y).toDouble()) / 1000, 1) + " m"
                             val cur = sws.firstOrNull { it.id == point.switchId }
-                            ChipMenu(if (cur != null) "🔘 " + swName + " #" + cur.id else "⚡ " + fromBoard,
+                            ChipMenu(if (cur != null) "🔘 " + switchId(cur) else "⚡ " + fromBoard,
                                 listOf("⚡ " + fromBoard + if (cur == null) " ✓" else "") + sws.map { "🔘 " + swLabel(it) + if (it.id == point.switchId) " ✓" else "" }) { i ->
-                                val np = PlanOps.updatePoint(plan, point.copy(switchId = if (i == 0) null else sws[i - 1].id))
-                                vm.commit(if (Circuits.toBoard(plan, point.id).isNotEmpty()) Autoroute.rewire(np, point.id, ed.routeLevel, vm.root, vm.floor) else np)
+                                val selected = if (i == 0) null else sws[i - 1]
+                                val np = PlanOps.updatePoint(plan, point.copy(switchId = selected?.id, sourceId = null))
+                                DebugLog.add("electric: lamp #${point.id} linked to ${selected?.let(::switchId) ?: "board"}")
+                                // A previously unconnected lamp needs its first physical cable too.
+                                vm.commit(if (Circuits.toBoard(plan, point.id).isNotEmpty() || point.kind == PointKind.LAMP) Autoroute.rewire(np, point.id, ed.routeLevel, vm.root, vm.floor) else np)
                             }
                         }
                     } else PropsRow(Modifier) {
@@ -3011,11 +3555,15 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         // a socket straight from the board (a line of its own) instead of going on from the one before
                         if (point.kind == PointKind.SOCKET) FilterChip(point.ownLine, onClick = {
                             val np = PlanOps.updatePoint(plan, point.copy(ownLine = !point.ownLine))
+                            DebugLog.add("electric: socket #${point.id} own-line=${!point.ownLine}; rerouting ${if (!point.ownLine) "direct board run" else "shared run"}")
                             vm.commit(if (Circuits.toBoard(plan, point.id).isNotEmpty()) Autoroute.rewire(np, point.id, ed.routeLevel, vm.root, vm.floor) else np)
                         }, label = { Text(stringResource(R.string.own_line_short)) }, leadingIcon = { Icon(Icons.Default.Bolt, null, Modifier.size(16.dp)) }, modifier = Modifier.padding(start = 6.dp))
                         if (point.kind == PointKind.SWITCH) FilterChip(ed.linking == point.id, onClick = { ed.linking = if (ed.linking == point.id) null else point.id },
                             label = { Text(stringResource(R.string.link_lamps) + " " + plan.points.count { it.switchId == point.id }) }, leadingIcon = { Icon(Icons.Default.Link, null) },
                             modifier = Modifier.padding(start = 6.dp))
+                        if (point.kind == PointKind.SWITCH) AssistChip(onClick = { editSwitchLabel = true }, label = {
+                            Text(if (point.name.isBlank()) "B?-S${point.id}" else point.name)
+                        }, modifier = Modifier.padding(start = 6.dp))
                         // two-way: a second switch somewhere else (another door) works the same lamps
                         if (point.kind == PointKind.SWITCH) FilterChip(point.pairId != null || ed.pairing == point.id, onClick = {
                             when {
@@ -3040,13 +3588,22 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                                 listOf("⚡ $auto" + (if (point.board == null) " ✓" else "")) + boards.map { "⚡ " + Boards.name(it, ru) + if (point.board == it.key) " ✓" else "" },
                                 Modifier.widthIn(max = 130.dp)) { i ->
                                 val np = PlanOps.updatePoint(plan, point.copy(board = if (i == 0) null else boards[i - 1].key))
+                                // Make the new board choice visible to the router, not only to this floor panel.
+                                val rootWithChoice = (vm.root ?: plan).withFloor(vm.floor, np)
                                 // wired already: its cable goes to the board now chosen
-                                vm.commit(if (Circuits.toBoard(plan, point.id).isNotEmpty()) Autoroute.rewire(np, point.id, ed.routeLevel, vm.root, vm.floor) else np) }
+                                // A device source selected by long-press is a deliberate upstream connection. Changing
+                                // its board label must not destroy that cable and replace it with an automatic board run.
+                                vm.commit(if (point.sourceId == null && Circuits.toBoard(plan, point.id).isNotEmpty()) Autoroute.rewire(np, point.id, ed.routeLevel, rootWithChoice, vm.floor) else np)
+                                DebugLog.add("electric: ${point.kind} #${point.id} board=${if (i == 0) "auto" else Boards.name(boards[i - 1], ru)}") }
                         }
                     }
                     if (Circuits.kindOf(point.kind) != null && Circuits.toBoard(plan, point.id).isEmpty())
                         IconButton(onClick = { joinToBoard(listOf(point.id)) }) { Icon(Icons.Default.Bolt, stringResource(R.string.join_board)) }
-                    IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deletePoint(plan, point.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
+                    IconButton(onClick = {
+                        val branches = plan.routes.count { it.from == point.id || it.to == point.id }
+                        DebugLog.add("electric: deleting ${point.kind} #${point.id}, attached cables=$branches; preserving downstream feed")
+                        ed.sel = null; vm.commit(PlanOps.deletePoint(plan, point.id))
+                    }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
                 (ed.tool == Tool.FENCE || ed.tool == Tool.ROAD) && ed.pipePts.isNotEmpty() -> {
                     Text(stringResource(R.string.hint_pipe_2), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -3143,6 +3700,10 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                     val szFmt = stringResource(if (pipe.system == SystemKind.NETWORK) R.string.network_wires else R.string.pipe_d)
                     val sz = { v: Int -> String.format(szFmt, v) }
                     PropsRow(Modifier) {
+                        if (pipe.system == SystemKind.NETWORK) ChipMenu(pipe.cable.name.replace('_', ' '),
+                            CommCable.entries.filter { it != CommCable.POWER }.map { it.name.replace('_', ' ') }) { i ->
+                            vm.commit(PlanOps.updatePipe(plan, pipe.copy(cable = CommCable.entries.filter { it != CommCable.POWER }[i])))
+                        }
                         ChipMenu(sz(pipe.sizeOrDefault()), pipe.system.sizes.map { sz(it) }) { vm.commit(PlanOps.updatePipe(plan, pipe.copy(size = pipe.system.sizes[it]))) }
                         val side = stringResource(R.string.side_by_side)
                         ChipMenu("×${pipe.count}", (1..6).map { "×$it $side" }) { vm.commit(PlanOps.updatePipe(plan, pipe.copy(count = it + 1))) }
@@ -3171,13 +3732,39 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                 }
                 road != null -> {
                     Column(Modifier.padding(end = 6.dp)) {
-                        Text(stringResource(R.string.road), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(if (road.closed) R.string.backyard else R.string.road), style = MaterialTheme.typography.titleSmall)
                         val len = (1 until road.points.size).sumOf { k -> (P(road.points[k].x.toDouble(), road.points[k].y.toDouble()) - P(road.points[k - 1].x.toDouble(), road.points[k - 1].y.toDouble())).len }
                         Text(num(len / 1000, 1) + " " + stringResource(R.string.m) + " · " + num(len * road.width / 1e6, 1) + " " + stringResource(R.string.m2), style = MaterialTheme.typography.bodySmall)
                     }
                     PropsRow(Modifier) {
                         ChipMenu(surfaceName(road.surface) + " ▾", Surface.entries.map { surfaceName(it) }) { k -> vm.commit(PlanOps.updateRoad(plan, road.copy(surface = Surface.entries[k]))) }
-                        AssistChip(onClick = { roadWidth = true }, label = { Text("↔ " + cm(road.width.toDouble())) })
+                        if (!road.closed) AssistChip(onClick = { roadWidth = true }, label = { Text("↔ " + cm(road.width.toDouble())) })
+                        else {
+                            val selected = ed.yardPointIds
+                            AssistChip(onClick = {
+                                if (selected.size < 2) return@AssistChip
+                                val x = selected.map { road.points[it].x }.average().roundToInt()
+                                val points = road.points.mapIndexed { i, p -> if (i in selected) p.copy(x = x) else p }
+                                vm.commit(PlanOps.updateRoad(plan, road.copy(points = points)))
+                            }, label = { Text("↕ Align") })
+                            AssistChip(onClick = {
+                                if (selected.size < 2) return@AssistChip
+                                val y = selected.map { road.points[it].y }.average().roundToInt()
+                                val points = road.points.mapIndexed { i, p -> if (i in selected) p.copy(y = y) else p }
+                                vm.commit(PlanOps.updateRoad(plan, road.copy(points = points)))
+                            }, label = { Text("↔ Align") })
+                            AssistChip(onClick = {
+                                if (selected.isEmpty()) return@AssistChip
+                                val pts = road.points
+                                val keep = pts.indices.filter { i ->
+                                    val a = P(pts[(i - 1 + pts.size) % pts.size].x.toDouble(), pts[(i - 1 + pts.size) % pts.size].y.toDouble())
+                                    val b = P(pts[i].x.toDouble(), pts[i].y.toDouble())
+                                    val c = P(pts[(i + 1) % pts.size].x.toDouble(), pts[(i + 1) % pts.size].y.toDouble())
+                                    i !in selected || Geo.distToSegment(b, a, c) > 20.0
+                                }
+                                if (keep.size >= 3) { ed.yardPointIds = emptySet(); vm.commit(PlanOps.updateRoad(plan, road.copy(points = keep.mapIndexed { i, old -> pts[old].copy(id = i) }))) }
+                            }, label = { Text(stringResource(R.string.simplify)) })
+                        }
                     }
                     IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deleteRoad(plan, road.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
@@ -3266,6 +3853,11 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
             editPoint = false
             vm.commit(if (all) PlanOps.setAllHeights(plan, point.kind, mm) else PlanOps.updatePoint(plan, point.copy(height = mm)))
         }
+    }
+    if (editSwitchLabel && point?.kind == PointKind.SWITCH) TextDialog("Switch label", "Optional label", point.name, onDismiss = { editSwitchLabel = false }) { text ->
+        editSwitchLabel = false
+        vm.commit(PlanOps.updatePoint(plan, point.copy(name = text.trim())))
+        DebugLog.add("electric: switch #${point.id} label=${text.trim().ifBlank { "none" }}")
     }
     if (editAppliance && point != null && point.kind == PointKind.APPLIANCE) {
         val roomType = rooms.firstOrNull { Geo.inside(P(point.x.toDouble(), point.y.toDouble()) + P(point.nx, point.ny) * 150.0, it.polygon) }?.info?.type
@@ -3939,7 +4531,9 @@ private fun finishDrawing(vm: AppViewModel, ed: EditorState) {
     val plan = vm.plan ?: return
     when {
         ed.tool == Tool.FENCE -> PlanOps.addFence(plan, ed.fenceKind, pts).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.FenceSel(it.fences.last().id) } }
-        ed.tool == Tool.ROAD -> PlanOps.addRoad(plan, pts, ed.surface, ed.roadWidth).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.RoadSel(it.roads.last().id) } }
+        ed.tool == Tool.ROAD -> PlanOps.addRoad(plan, pts, ed.surface, ed.roadWidth, ed.roadArea).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.RoadSel(it.roads.last().id) } }
+        // Backyard areas are always a closed ground polygon: no road width, caps or extra space.
+        ed.tool == Tool.YARD -> PlanOps.addRoad(plan, pts, Surface.GRASS, ed.roadWidth, closed = true).let { if (it !== plan) { DebugLog.add("Backyard saved: floor=${vm.floor}, grass polygon points=${pts.size}"); vm.commit(it); ed.sel = Sel.RoadSel(it.roads.last().id) } }
         ed.tool == Tool.SYSTEMS && ed.systemMode == "pipe" -> PlanOps.addPipe(plan, ed.system ?: SystemKind.WATER_COLD, pts).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.PipeSel(it.pipes.last().id) } }
     }
 }
@@ -3977,7 +4571,7 @@ fun gateName(k: GateKind): String = stringResource(when (k) { GateKind.SWING -> 
 
 @Composable
 fun surfaceName(k: Surface): String = stringResource(when (k) { Surface.ASPHALT -> R.string.s_asphalt; Surface.CONCRETE -> R.string.s_concrete; Surface.PAVERS -> R.string.s_pavers
-    Surface.GRAVEL -> R.string.s_gravel; Surface.DIRT -> R.string.s_dirt; Surface.GRASS_GRID -> R.string.s_grass_grid })
+    Surface.STONE -> R.string.s_stone; Surface.GRAVEL -> R.string.s_gravel; Surface.DIRT -> R.string.s_dirt; Surface.GRASS -> R.string.s_grass; Surface.GRASS_GRID -> R.string.s_grass_grid })
 
 /** A chip that opens a short list to pick from. */
 @Composable
@@ -4084,13 +4678,13 @@ private fun ModelViewsDialog(m: com.dawoyan.roomik.core.Model3D, onDismiss: () -
     )
 }
 
-fun yardIcon(k: YardKind) = when (k) { YardKind.CANOPY -> "⛺"; YardKind.GAZEBO -> "🛖"; YardKind.ARCH -> "⌒"; YardKind.SWING -> "🎠"; YardKind.BBQ -> "🔥"; YardKind.TREE -> "🌳"
+fun yardIcon(k: YardKind) = when (k) { YardKind.CANOPY -> "⛺"; YardKind.GAZEBO -> "🛖"; YardKind.ARCH -> "⌒"; YardKind.SWING -> "🎠"; YardKind.BBQ -> "🔥"; YardKind.GREEN_AREA -> "🌱"; YardKind.TREE -> "🌳"
     YardKind.POPLAR -> "🌲"; YardKind.CYPRESS -> "🌲"; YardKind.POLE -> "⚡"; YardKind.ROCK -> "🪨" }
 
 @Composable
 fun yardName(k: YardKind): String = stringResource(when (k) {
     YardKind.CANOPY -> R.string.y_canopy; YardKind.GAZEBO -> R.string.y_gazebo; YardKind.ARCH -> R.string.y_arch
-    YardKind.SWING -> R.string.y_swing; YardKind.BBQ -> R.string.y_bbq; YardKind.TREE -> R.string.y_tree
+    YardKind.SWING -> R.string.y_swing; YardKind.BBQ -> R.string.y_bbq; YardKind.GREEN_AREA -> R.string.y_green_area; YardKind.TREE -> R.string.y_tree
     YardKind.POPLAR -> R.string.y_poplar; YardKind.CYPRESS -> R.string.y_cypress; YardKind.POLE -> R.string.y_pole; YardKind.ROCK -> R.string.y_rock
 })
 
@@ -4156,10 +4750,14 @@ private fun YardDialog(initial: YardSpec, onDismiss: () -> Unit, onOk: (YardSpec
 }
 
 @Composable
-fun groupName(g: Catalog.Group): String = stringResource(when (g) {
+fun groupName(g: Catalog.Group): String {
+    if (g == Catalog.Group.NETWORK) return "Network"
+    return stringResource(when (g) {
     Catalog.Group.FURNITURE -> R.string.g_furniture; Catalog.Group.KITCHEN -> R.string.g_kitchen
     Catalog.Group.BATHROOM -> R.string.g_bathroom; Catalog.Group.HEATING -> R.string.g_heating
-})
+    Catalog.Group.NETWORK -> R.string.g_furniture
+    })
+}
 
 /**
  * Hands [parts] to Idea 3D as a 3MF (with their colours) under [name], where it opens as a new scene to change; its
@@ -4303,3 +4901,12 @@ private fun DrawScope.gateSymbol(ed: EditorState, pa: P, pb: P, n: P, kind: Gate
 
 /** A road's centre line as a fence's, to use the fence's handles and dragging for its turns. */
 private fun roadLine(r: Road) = com.dawoyan.roomik.core.Fence(r.id, FenceKind.PICKET, r.points)
+
+/** The bottom menu a tool belongs to. */
+fun categoryOf(t: Tool): Tool = when (t) {
+    Tool.ELECTRIC -> Tool.ELECTRIC
+    Tool.INTERIOR -> Tool.INTERIOR
+    Tool.YARD -> Tool.YARD
+    Tool.SYSTEMS -> Tool.SYSTEMS
+    else -> Tool.WALL
+}

@@ -9,6 +9,7 @@ import com.dawoyan.roomik.core.P
 import com.dawoyan.roomik.core.Plan
 import com.dawoyan.roomik.core.Rooms
 import com.dawoyan.roomik.core.PlanJson
+import com.dawoyan.roomik.ui.DebugLog
 import kotlinx.coroutines.launch
 import com.dawoyan.roomik.core.allFloors
 import com.dawoyan.roomik.core.PlanOps
@@ -41,6 +42,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var hidden by mutableStateOf(setOf<com.dawoyan.roomik.core.Layer>())
 
     private val prefs = app.getSharedPreferences("roomik", 0)
+    fun editorTool(): String? = prefs.getString("editorTool", null)
+    fun editorPointKind(): String? = prefs.getString("editorPointKind", null)
+    fun editorItemKind(): String? = prefs.getString("editorItemKind", null)
+    fun saveEditorContext(tool: String, pointKind: String?, itemKind: String?) {
+        prefs.edit().putString("editorTool", tool).putString("editorPointKind", pointKind).putString("editorItemKind", itemKind).apply()
+    }
     /** Electric points and cables shown small in the other menus too (otherwise only in Electrics). */
     var alwaysElectric by mutableStateOf(prefs.getBoolean("alwaysElectric", false)); private set
     /** Pipes shown thin in the other menus too (otherwise only in Systems). */
@@ -152,6 +159,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val undo = ArrayDeque<Pair<Plan, Int>>()
     private val redo = ArrayDeque<Pair<Plan, Int>>()
 
+    init {
+        // This must be after undo/redo are created: open() clears their history.
+        // Return straight to the project the person was editing, rather than making them choose it again.
+        prefs.getString("lastProject", null)?.let { id -> plans.firstOrNull { it.id == id } }?.let(::open)
+    }
+
     private fun load(): List<Plan> = (dir.listFiles { f -> f.name.endsWith(".json") } ?: emptyArray())
         .mapNotNull { runCatching { PlanJson.decode(it.readText()) }.getOrNull() }
         .sortedByDescending { it.updatedAt }
@@ -172,20 +185,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(p: Plan) {
         undo.clear(); redo.clear(); history()
+        // Grass made before Backyard became a site-only tool could be attached to a storey and appear below it.
+        // Remove that one-time bad format; all new Backyard platforms live in the site's plan.
+        fun clearLegacyGrass(q: Plan): Plan = q.copy(
+            roads = q.roads.filterNot { it.surface == com.dawoyan.roomik.core.Surface.GRASS },
+            floors = q.floors.map(::clearLegacyGrass), basements = q.basements.map(::clearLegacyGrass),
+            site = q.site?.let(::clearLegacyGrass), schemaVersion = 3,
+        )
+        // Version 3 repeats the cleanup for plans already opened by the transitional Backyard builds.
+        val source = if (p.schemaVersion < 3) clearLegacyGrass(p) else p
         // Plans from older versions get lasting room ids here, which elektronik knows the rooms by.
         fun fix(f0: Plan): Plan {
             val f = com.dawoyan.roomik.core.Stairs.migrate(f0)
             return if (f.rooms.size != Rooms.detect(f).size || f.rooms.any { it.id.isEmpty() }) Rooms.rematch(f) else f
         }
         // boards sharing a lasting id get their own, so each can be picked as another's source
-        val fixed = com.dawoyan.roomik.core.Boards.fixUids(fix(p).copy(floors = p.floors.map(::fix), basements = p.basements.map(::fix)))
+        val fixed = com.dawoyan.roomik.core.Boards.fixUids(fix(source).copy(floors = source.floors.map(::fix), basements = source.basements.map(::fix), site = source.site?.let(::fix)))
         if (fixed != p) save(fixed)
         root = fixed
-        floor = 0
+        floor = keepFloor(fixed, prefs.getInt("lastFloor:${fixed.id}", 0))
+        prefs.edit().putString("lastProject", fixed.id).putInt("lastFloor:${fixed.id}", floor).apply()
         screen = Screen.EDITOR
     }
 
-    fun selectFloor(i: Int) { floor = if (i == com.dawoyan.roomik.core.SITE) i else root?.floorRange?.let { i.coerceIn(it.first, it.last) } ?: 0 }
+    fun selectFloor(i: Int) {
+        floor = if (i == com.dawoyan.roomik.core.SITE) i else root?.floorRange?.let { i.coerceIn(it.first, it.last) } ?: 0
+        root?.let { prefs.edit().putInt("lastFloor:${it.id}", floor).apply() }
+        val electrical = plan?.points?.groupingBy { it.kind }?.eachCount()?.entries?.joinToString { "${it.key}=${it.value}" } ?: "none"
+        DebugLog.add("selected floor=$floor, roads=" + (plan?.roads?.joinToString { "${it.surface}/${it.closed}/${it.points.size}" } ?: "none") + ", electric=$electrical")
+    }
 
     fun addFloor() {
         val r = root ?: return

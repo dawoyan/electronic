@@ -113,7 +113,7 @@ object Materials {
                     PointKind.SWITCH -> of(pp).switches += p
                     // A lamp is on the light line of the place its switch is in, wherever it hangs.
                     PointKind.LAMP -> (p.switchId?.let { switchGroup[it] } ?: of(pp)).lamps += p
-                    PointKind.BOARD, PointKind.RISER, PointKind.JUNCTION -> {}
+                    PointKind.BOARD, PointKind.LOW_CURRENT_BOARD, PointKind.LOW_CURRENT_BOX, PointKind.RISER, PointKind.JUNCTION -> {}
                 }
             }
             out += byRoom.values
@@ -252,11 +252,14 @@ object Materials {
      * the plan and board, so elektronik puts it into the project chosen there and replaces it when sent again.
      */
     fun elektronikBoardFile(plan: Plan, b: Boards.Ref, ru: Boolean): String {
-        val sub = Boards.only(plan, b)
+        val sub = Boards.only(plan, b, requireEvidence = true)
         val project = withFeeds(plan, b, ru, withLengths(sub, ru, elektronikProject(sub, ru, keepEmpty = false, name = Boards.name(b, ru))))
             .copy(roomikBoard = plan.id + ":" + b.key, materials = wiring(sub, ru) + feedCables(plan, b))
         return BoardBundle.encode(plan.name, listOf(project), id = Roomik.BUNDLE_PREFIX + plan.id)
     }
+
+    /** Cable lengths, fittings and line subtotals for exactly one selected board (not its feeder). */
+    fun boardBom(plan: Plan, b: Boards.Ref, ru: Boolean): Bom = buildOne(Boards.only(plan, b, requireEvidence = true), ru)
 
     /** A file elektronik opens as a project (Projects → open file). */
     fun elektronikFile(plan: Plan, ru: Boolean): String =

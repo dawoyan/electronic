@@ -306,9 +306,9 @@ object Autoroute {
                 c
             }
         }
-        fun lay(u: ElPoint, v: ElPoint, level: RouteLevel) {
+        fun lay(u: ElPoint, v: ElPoint, level: RouteLevel, followExisting: Boolean = true) {
             val a = Cables.end(p, u).first; val b = Cables.end(p, v).first
-            val others = p.routes.mapNotNull { Cables.plan(p, it) }
+            val others = if (followExisting) p.routes.mapNotNull { Cables.plan(p, it) } else emptyList()
             val via = Lines.follow(listOf(a) + route(g, a, b, Cables.normal(p, u), Cables.normal(p, v), Circuits.kindOf(u) != Circuits.Kind.LIGHT && Circuits.kindOf(v) != Circuits.Kind.LIGHT,
                 u.kind == PointKind.BOARD, v.kind == PointKind.BOARD) + b, others, 150.0)
                 .drop(1).dropLast(1)
@@ -334,15 +334,18 @@ object Autoroute {
                         val area = areaOf(plan, rooms, sw)
                         val prev = p.points.filter { a -> a.kind == PointKind.SWITCH && a.id != sw.id && areaOf(plan, rooms, a) == area &&
                             reaches(a.id)?.let { b -> sw.board == null || b == board.id } == true }
-                        lay(prev.filter { it.id < sw.id }.maxByOrNull { it.id } ?: prev.maxByOrNull { it.id } ?: board, sw, RouteLevel.CEILING)
+                        // Switches may share a cable run, but they are never functional endpoints for one another.
+                        // The router can still follow existing cable geometry; electrically each switch starts at the board.
+                        lay(board, sw, RouteLevel.CEILING)
                     }
                 }
                 for ((u, v) in tree(listOf(sw), chosen.filter { it.kind == PointKind.LAMP && it.switchId == sw.id })) lay(u, v, RouteLevel.CEILING)
             }
             for ((u, v) in tree(listOf(board), mine.filter { it.kind == PointKind.LAMP && switches.none { s -> s.id == it.switchId } })) lay(u, v, RouteLevel.CEILING)
         }
-        // appliances, and sockets marked so, on a line of their own
-        for (a in chosen.filter { (it.kind == PointKind.APPLIANCE || it.kind == PointKind.SOCKET) && !shared(it) }) boardOf(a)?.let { lay(it, a, powerLevel) }
+        // Appliances and Own-line sockets start at the board on a separate routed run. They may cross another cable,
+        // but they do not follow it visually or electrically through another device.
+        for (a in chosen.filter { (it.kind == PointKind.APPLIANCE || it.kind == PointKind.SOCKET) && !shared(it) }) boardOf(a)?.let { lay(it, a, powerLevel, followExisting = false) }
         // sockets: by room, line voltage and the board asked for
         val power = chosen.filter { shared(it) }
         for ((key, group) in power.groupBy { Triple(areaOf(plan, rooms, it), Circuits.kindOf(it), it.board) }) {

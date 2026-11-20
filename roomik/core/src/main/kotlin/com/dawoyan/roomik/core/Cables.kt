@@ -53,6 +53,12 @@ object Cables {
         return s
     }
 
+    /** Horizontal distance drawn on the 2D plan, excluding the rises/drops at devices. */
+    fun planLength(plan: Plan, r: Route): Double {
+        val p = plan(plan, r) ?: return 0.0
+        return p.zipWithNext().sumOf { (a, b) -> (b - a).len }
+    }
+
     /** Of [length], the pieces going up or down the walls at the cable's ends, mm. */
     fun vertical(plan: Plan, r: Route): Double {
         val p = path(plan, r) ?: return 0.0

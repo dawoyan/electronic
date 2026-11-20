@@ -56,7 +56,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -129,9 +131,14 @@ fun View3DScreen(vm: AppViewModel) {
         renderer.photos = bms; renderer.photosChanged = true; photosReady++
     }
     var lightsOn by remember { mutableStateOf(true) }
+    var fadeToken by remember { mutableStateOf(0) }
+    // Each switch controls only the lamps linked to it in the electrical plan.  Values survive recomposition while this view is open.
+    val switchOn = remember(plan) { mutableStateMapOf<Int, Boolean>().apply { plan.points.filter { it.kind == com.dawoyan.roomik.core.PointKind.SWITCH }.forEach { put(it.id, true) } } }
     // with a roof the house is first seen whole; low walls take the roof off to look in
 
     val view = remember(renderer) { PlanGlView(context, renderer) }
+    // This GL view normally renders on demand. Request the intervening frames so a switch change visibly fades.
+    LaunchedEffect(fadeToken) { if (fadeToken > 0) repeat(36) { withFrameNanos { }; view.requestRender() } }
     LaunchedEffect(view, photosReady) { view.requestRender() }
     if (photosOpen) SidePhotosDialog(root.id, onChanged = { photoTick++ }) { photosOpen = false }
     // layers turned on or off: the same view gets the new mesh, so the camera stays
@@ -252,7 +259,7 @@ fun View3DScreen(vm: AppViewModel) {
                         val hr = 5.0 + 16.0 * sun
                         Text(String.format(java.util.Locale.US, "%d:%02d", hr.toInt(), ((hr % 1) * 60).toInt()), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium)
                         Slider(sun, { sun = it; renderer.sun = it; view.requestRender() }, Modifier.weight(1f).padding(horizontal = 8.dp))
-                        if (inside) FilterChip(lightsOn, { lightsOn = !lightsOn; renderer.lightsOn = lightsOn; view.requestRender() },
+                        if (inside) FilterChip(lightsOn, { lightsOn = !lightsOn; renderer.lightsOn = lightsOn; fadeToken++; view.requestRender() },
                             label = { Text(stringResource(R.string.lights)) }, leadingIcon = { Icon(Icons.Default.Lightbulb, null, Modifier.size(18.dp)) })
                         else FilterChip(cutaway, { cutaway = !cutaway; renderer.cutaway = cutaway; view.requestRender() },
                             label = { Text(stringResource(R.string.cutaway)) })
@@ -266,6 +273,24 @@ fun View3DScreen(vm: AppViewModel) {
                             view.requestRender()
                         }, label = { Text(stringResource(R.string.xray)) }, modifier = Modifier.padding(start = 6.dp),
                             leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) })
+                    }
+                    if (inside) {
+                        val switches = plan.points.filter { it.kind == com.dawoyan.roomik.core.PointKind.SWITCH && plan.points.any { lamp -> lamp.kind == com.dawoyan.roomik.core.PointKind.LAMP && lamp.switchId == it.id } }
+                        if (switches.isNotEmpty()) Row(Modifier.hScroll(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            switches.forEachIndexed { index, sw ->
+                                val on = switchOn[sw.id] != false
+                                FilterChip(on, {
+                                    // Only an explicit two-way pair shares a control state; cables alone never do.
+                                    val next = !on
+                                    switchOn[sw.id] = next
+                                    sw.pairId?.takeIf { pid -> plan.points.firstOrNull { it.id == pid && it.kind == com.dawoyan.roomik.core.PointKind.SWITCH }?.pairId == sw.id }
+                                        ?.let { switchOn[it] = next }
+                                    renderer.switches = switchOn.toMap()
+                                    fadeToken++
+                                    view.requestRender()
+                                }, label = { Text(stringResource(R.string.switch_) + " " + (index + 1)) }, leadingIcon = { Icon(Icons.Default.Lightbulb, null, Modifier.size(16.dp)) })
+                            }
+                        }
                     }
                     Text(stringResource(if (xray) R.string.hint_xray else if (inside) R.string.hint_inside else R.string.hint_3d), Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
@@ -316,6 +341,9 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
     private var shadows = false
     @Volatile var sun = 0.45f
     @Volatile var lightsOn = true
+    /** Requested switch positions. The render loop eases each lamp to its new brightness. */
+    @Volatile var switches: Map<Int, Boolean> = emptyMap()
+    private val switchLevels = HashMap<Int, Float>()
     @Volatile var cutaway = true
     /** Outer walls drawn faint (10%), to see into the house from outside. */
     @Volatile var ghost = false
@@ -734,7 +762,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uSunStrength"), 0.15f + 0.42f * kotlin.math.sqrt(day))
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAmbient"), if (inside) (if (lightsOn) 0.5f else 0.42f) else 0.6f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uShadows"), if (shadows) 1f else 0f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uGlow"), if (inside && lightsOn) 1f else 0f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uGlow"), if (inside) 1f else 0f)
         val ln = lens
         GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "uLens"), ln?.get(0) ?: 0f, ln?.get(1) ?: 0f, ln?.get(2) ?: 0f)
         cutUniforms(program, eye)
@@ -742,10 +770,22 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowTex)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uShadowMap"), 0)
         // Lamps, nearest to the eye first; only inside, and only while they are on.
-        val lamps = if (inside && lightsOn) mesh.lights.sortedBy { (it.x - eye[0]) * (it.x - eye[0]) + (it.z - eye[2]) * (it.z - eye[2]) }.take(MAX_LAMPS) else emptyList()
+        val lamps = if (inside) mesh.lights.sortedBy { (it.x - eye[0]) * (it.x - eye[0]) + (it.z - eye[2]) * (it.z - eye[2]) }.take(MAX_LAMPS) else emptyList()
         val lpos = FloatArray(MAX_LAMPS * 4)
-        lamps.forEachIndexed { i, l -> lpos[i * 4] = l.x; lpos[i * 4 + 1] = l.y; lpos[i * 4 + 2] = l.z; lpos[i * 4 + 3] = (l.room + 1) + l.watts.coerceIn(1, 999) * 10000f }
+        val levels = FloatArray(MAX_LAMPS)
+        val ids = FloatArray(MAX_LAMPS)
+        lamps.forEachIndexed { i, l ->
+            val target = if (lightsOn && (l.switchId == null || switches[l.switchId] != false)) 1f else 0f
+            val key = l.switchId ?: -l.hashCode()
+            val now = (switchLevels[key] ?: 1f) + (target - (switchLevels[key] ?: 1f)) * 0.1f
+            switchLevels[key] = now
+            lpos[i * 4] = l.x; lpos[i * 4 + 1] = l.y; lpos[i * 4 + 2] = l.z; lpos[i * 4 + 3] = (l.room + 1) + l.watts.coerceIn(1, 999) * 10000f
+            levels[i] = now
+            ids[i] = l.id.toFloat()
+        }
         GLES20.glUniform4fv(GLES20.glGetUniformLocation(program, "uLamps"), MAX_LAMPS, lpos, 0)
+        GLES20.glUniform1fv(GLES20.glGetUniformLocation(program, "uLampLevels"), MAX_LAMPS, levels, 0)
+        GLES20.glUniform1fv(GLES20.glGetUniformLocation(program, "uLampIds"), MAX_LAMPS, ids, 0)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uLampCount"), lamps.size)
         attribs()
         val ghostLoc = GLES20.glGetUniformLocation(program, "uGhost")
@@ -808,10 +848,10 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
 
         const val VS = CUT + """
             uniform mat4 uMvp; uniform mat4 uLight;
-            varying vec3 vColor; varying vec3 vNormal; varying vec3 vPos; varying vec4 vShadow; varying float vRoom; varying float vKind;
+            varying vec3 vColor; varying vec3 vNormal; varying vec3 vPos; varying vec4 vShadow; varying float vRoom; varying float vKind; varying float vTag;
             void main() {
                 vec3 p = cutPos();
-                vColor = aColor; vNormal = aNormal; vPos = p; vRoom = aExtra.w; vKind = kindOf();
+                vColor = aColor; vNormal = aNormal; vPos = p; vRoom = aExtra.w; vKind = kindOf(); vTag = aExtra.x;
                 vShadow = uLight * vec4(p + aNormal * 0.02, 1.0);
                 gl_Position = uMvp * vec4(p, 1.0);
             }"""
@@ -824,8 +864,8 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             uniform vec3 uSun; uniform float uSunStrength; uniform float uAmbient; uniform float uShadows; uniform float uGlow;
             uniform vec3 uLens; uniform float uGhost;
             uniform sampler2D uShadowMap;
-            uniform vec4 uLamps[12]; uniform int uLampCount;
-            varying vec3 vColor; varying vec3 vNormal; varying vec3 vPos; varying vec4 vShadow; varying float vRoom; varying float vKind;
+            uniform vec4 uLamps[12]; uniform float uLampLevels[12]; uniform float uLampIds[12]; uniform int uLampCount;
+            varying vec3 vColor; varying vec3 vNormal; varying vec3 vPos; varying vec4 vShadow; varying float vRoom; varying float vKind; varying float vTag;
             float unpack(vec4 c) { return dot(c, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0)); }
             float lit() {
                 if (uShadows < 0.5) return 1.0;
@@ -846,7 +886,6 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                 if (uGhost > 1.5 && !outer) discard;
                 // the X-ray lens: walls (1), roofs and ceilings (3) are not drawn inside it
                 if (uLens.z > 0.0 && (abs(vKind - 1.0) < 0.5 || abs(vKind - 3.0) < 0.5 || abs(vKind - 4.0) < 0.5) && distance(gl_FragCoord.xy, uLens.xy) < uLens.z) discard;
-                if (abs(vKind - 2.0) < 0.5 && uGlow > 0.5) { gl_FragColor = vec4(1.0, 0.95, 0.8, 1.0); return; }
                 vec3 n = normalize(vNormal);
                 float sun = max(dot(n, normalize(uSun)), 0.0) * uSunStrength * lit();
                 float sky = uAmbient * (0.8 + 0.2 * n.y);
@@ -858,7 +897,12 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                     if (abs(l.w - w * 10000.0 - (vRoom + 1.0)) > 0.5) continue;  // a lamp lights its own room only
                     vec3 d = l.xyz - vPos;
                     float k = 1.0 / (1.0 + 0.35 * dot(d, d));
-                    light += vec3(1.0, 0.85, 0.65) * (w / 12.0) * k * (0.35 + 0.65 * max(dot(n, normalize(d)), 0.0));
+                    light += vec3(1.0, 0.85, 0.65) * uLampLevels[i] * (w / 12.0) * k * (0.35 + 0.65 * max(dot(n, normalize(d)), 0.0));
+                }
+                if (abs(vKind - 2.0) < 0.5 && uGlow > 0.5) {
+                    float glow = 0.0;
+                    for (int i = 0; i < 12; i++) { if (i >= uLampCount) break; if (abs(vTag - uLampIds[i]) < 0.5) glow = uLampLevels[i]; }
+                    gl_FragColor = vec4(mix(vColor * light, vec3(1.0, 0.95, 0.8), glow), 1.0); return;
                 }
                 gl_FragColor = vec4(min(vColor * light, vec3(1.0)), uGhost > 1.5 ? 0.1 : 1.0);
             }"""

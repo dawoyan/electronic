@@ -163,7 +163,12 @@ object PlanOps {
         val id = (plan.points.maxOfOrNull { it.id } ?: 0) + 1
         if (kind == PointKind.LAMP) return plan.copy(points = plan.points + ElPoint(id, kind, w.x.roundToInt(), w.y.roundToInt(), height = plan.wallHeight))
         val (q, n) = Interior.onWall(plan, w, reach) ?: return null
-        val height = when (kind) { PointKind.SOCKET -> plan.heights.socket; PointKind.BOARD -> plan.heights.board; PointKind.APPLIANCE -> plan.heights.appliance; else -> plan.heights.switch }
+        val height = when (kind) {
+            PointKind.SOCKET -> plan.heights.socket
+            PointKind.BOARD, PointKind.LOW_CURRENT_BOARD -> plan.heights.board
+            PointKind.APPLIANCE -> plan.heights.appliance
+            else -> plan.heights.switch
+        }
         // a house can have many boards (main, garage, floor 2…); each gets a lasting id and a name
         val uid = if (kind == PointKind.BOARD) java.util.UUID.randomUUID().toString().take(8) else ""
         return plan.copy(points = plan.points + ElPoint(id, kind, q.x.roundToInt(), q.y.roundToInt(), n.x, n.y, height = height, uid = uid))
@@ -207,10 +212,29 @@ object PlanOps {
         val p = plan.points.firstOrNull { it.id == id }
         // a junction box with two cables: they become one again
         if (p?.kind == PointKind.JUNCTION && plan.routes.count { it.from == id || it.to == id } == 2) return Circuits.tidy(plan, listOf(id))
-        val ends = plan.routes.filter { it.from == id || it.to == id }.flatMap { listOf(it.from, it.to) }
+        val attached = plan.routes.filter { it.from == id || it.to == id }
+        val ends = attached.map { if (it.from == id) it.to else it.from }.distinct()
+        val remaining = plan.routes - attached.toSet()
+        // A socket is normally a pass-through in a daisy chain.  Keep the downstream devices powered by
+        // joining them to the neighbour which still reaches a board/riser after this point is removed.
+        // This deliberately also works for a branch: each surviving branch is rejoined to that source.
+        val without = plan.copy(routes = remaining)
+        val source = ends.firstOrNull { n ->
+            Circuits.component(without, n).any { q -> without.points.firstOrNull { it.id == q }?.kind in setOf(PointKind.BOARD, PointKind.RISER) }
+        } ?: ends.firstOrNull()
+        val sourceRoute = source?.let { s -> attached.firstOrNull { it.from == s || it.to == s } }
+        fun turns(from: Int, toDeleted: Int): List<Node> {
+            val r = attached.firstOrNull { (it.from == from && it.to == toDeleted) || (it.to == from && it.from == toDeleted) } ?: return emptyList()
+            return if (r.from == from) r.via else r.via.reversed().mapIndexed { i, n -> n.copy(id = i) }
+        }
+        val rejoined = if (p != null && source != null && sourceRoute != null) ends.filter { it != source }.mapIndexed { i, target ->
+            val via = turns(source, id) + Node(0, p.x, p.y) + turns(target, id).reversed().mapIndexed { n, q -> q.copy(id = n) }
+            sourceRoute.copy(id = (plan.routes.maxOfOrNull { it.id } ?: 0) + 1 + i, from = source, to = target,
+                via = Lines.straighten(via.map { P(it.x.toDouble(), it.y.toDouble()) }).mapIndexed { n, q -> Node(n, q.x.roundToInt(), q.y.roundToInt()) })
+        } else emptyList()
         return Circuits.tidy(plan.copy(
             points = plan.points.filter { it.id != id }.map { if (it.switchId == id) it.copy(switchId = null) else it }.map { if (it.pairId == id) it.copy(pairId = null) else it },
-            routes = plan.routes.filter { it.from != id && it.to != id },
+            routes = remaining + rejoined,
         ), ends)
     }
 
@@ -219,7 +243,8 @@ object PlanOps {
         val h = plan.heights
         val heights = when (kind) {
             PointKind.SOCKET -> h.copy(socket = height); PointKind.SWITCH -> h.copy(switch = height)
-            PointKind.BOARD -> h.copy(board = height); PointKind.APPLIANCE -> h.copy(appliance = height); PointKind.LAMP, PointKind.RISER, PointKind.JUNCTION -> h
+            PointKind.BOARD, PointKind.LOW_CURRENT_BOARD -> h.copy(board = height); PointKind.APPLIANCE -> h.copy(appliance = height)
+            PointKind.LAMP, PointKind.RISER, PointKind.JUNCTION, PointKind.LOW_CURRENT_BOX -> h
         }
         return plan.copy(heights = heights, points = plan.points.map { if (it.kind == kind) it.copy(height = height) else it })
     }
@@ -279,6 +304,21 @@ object PlanOps {
     fun deleteRoute(plan: Plan, id: Int): Plan {
         val r = plan.routes.firstOrNull { it.id == id } ?: return plan
         return Circuits.tidy(plan.copy(routes = plan.routes.filter { it.id != id }), listOf(r.from, r.to))
+    }
+
+    /** Makes [load] receive its incoming cable from [source]. Only its old upstream cable is replaced; any branches
+     * leaving the load remain attached. The new cable can be long-pressed and edited afterwards. */
+    fun setPointSource(plan: Plan, load: Int, source: Int, level: RouteLevel): Plan {
+        if (load == source || plan.points.none { it.id == load } || plan.points.none { it.id == source }) return plan
+        val incoming = Circuits.toBoard(plan, load).firstOrNull()
+        val cleared = incoming?.let { deleteRoute(plan, it.id) } ?: plan
+        val sourcePoint = cleared.points.firstOrNull { it.id == source }
+        // A lamp fed directly from another device is no longer controlled by its former switch. A switch selected as
+        // source remains its control link; any other source clears the dotted switch-to-lamp indication.
+        val relinked = if (cleared.points.any { it.id == load && it.kind == PointKind.LAMP }) cleared.copy(points = cleared.points.map { p ->
+            if (p.id == load) p.copy(switchId = source.takeIf { sourcePoint?.kind == PointKind.SWITCH }, sourceId = source) else p
+        }) else cleared.copy(points = cleared.points.map { p -> if (p.id == load) p.copy(sourceId = source) else p })
+        return addRoute(relinked, source, load, emptyList(), level)
     }
 
     /** Lamp [lampId] put under the nearest switch in its room (or open area); left on the board line when there is none. */
@@ -457,10 +497,10 @@ object PlanOps {
         return plan.copy(fences = plan.fences + Fence(id, kind, points.mapIndexed { i, p -> Node(i, p.x.roundToInt(), p.y.roundToInt()) }))
     }
 
-    fun addRoad(plan: Plan, points: List<P>, surface: Surface, width: Int): Plan {
-        if (points.size < 2) return plan
+    fun addRoad(plan: Plan, points: List<P>, surface: Surface, width: Int, closed: Boolean = false): Plan {
+        if (points.size < if (closed) 3 else 2) return plan
         val id = (plan.roads.maxOfOrNull { it.id } ?: 0) + 1
-        return plan.copy(roads = plan.roads + Road(id, points.mapIndexed { i, p -> Node(i, p.x.roundToInt(), p.y.roundToInt()) }, width, surface))
+        return plan.copy(roads = plan.roads + Road(id, points.mapIndexed { i, p -> Node(i, p.x.roundToInt(), p.y.roundToInt()) }, width, surface, closed))
     }
     fun updateRoad(plan: Plan, r: Road): Plan = plan.copy(roads = plan.roads.map { if (it.id == r.id) r else it })
     fun deleteRoad(plan: Plan, id: Int): Plan = plan.copy(roads = plan.roads.filter { it.id != id })
@@ -533,12 +573,17 @@ object PlanOps {
         else -> root
     }
 
-    /** Puts a riser near [w] on every floor that has a wall there, so cables can go up and down through it. */
+    /** Puts a riser on every floor at the same plan coordinate.  A riser may pass through an open garage/room with no
+     * nearby wall, so it must not disappear merely because that level has no wall at the chosen spot. */
     fun addRiser(root: Plan, w: P, reach: Double): Plan {
         var r = root
         for (fi in root.floorRange) {
             val f = r.floor(fi)
-            addPoint(f, PointKind.RISER, w, reach)?.let { r = r.withFloor(fi, it) }
+            val placed = addPoint(f, PointKind.RISER, w, reach) ?: run {
+                val id = (f.points.maxOfOrNull { it.id } ?: 0) + 1
+                f.copy(points = f.points + ElPoint(id, PointKind.RISER, w.x.roundToInt(), w.y.roundToInt(), height = f.wallHeight))
+            }
+            r = r.withFloor(fi, placed)
         }
         return r
     }

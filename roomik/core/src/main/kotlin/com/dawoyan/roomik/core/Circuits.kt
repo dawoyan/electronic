@@ -140,6 +140,26 @@ object Circuits {
         return emptyList()
     }
 
+    /** Shortest drawn cable path between two specific electrical points, for inspecting a lamp's switch run. */
+    fun path(plan: Plan, from: Int, to: Int): List<Route> {
+        if (from == to) return emptyList()
+        val came = HashMap<Int, Route>()
+        val seen = hashSetOf(from)
+        val queue = ArrayDeque(listOf(from))
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n == to) break
+            for (r in plan.routes) {
+                val next = when (n) { r.from -> r.to; r.to -> r.from; else -> continue }
+                if (seen.add(next)) { came[next] = r; queue += next }
+            }
+        }
+        if (to !in seen) return emptyList()
+        val out = ArrayList<Route>(); var n = to
+        while (n != from) { val r = came[n] ?: return emptyList(); out += r; n = if (r.from == n) r.to else r.from }
+        return out.reversed()
+    }
+
     /** A line leaving a board: its cables, their length (mm), and the devices on it. */
     class Line(val routes: List<Route>, val mm: Double, val points: List<ElPoint>) {
         val mm2: Double get() = routes.firstOrNull()?.mm2 ?: 0.0

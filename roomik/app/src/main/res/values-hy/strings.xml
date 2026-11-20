@@ -294,7 +294,9 @@
     <string name="al_center">Կենտրոն</string>
     <string name="al_right">Աջ</string>
     <string name="al_even">Հավասար քայլ</string>
-    <string name="simplify">Պարզեցնել</string>
+    <string name="export_for_ai">Արտահանել հատակագիծը ԱԲ-ի համար</string>
+    <string name="ai_exported">ԱԲ-ի համար հատակագծի ֆայլը պահպանված է</string>
+    <string name="copy_diagnostics">Պատճենել ախտորոշումը</string>
     <string name="simplified">Հեռացված անկյուններ՝ %d</string>
     <string name="save">Պահել</string>
     <string name="cable_saved">Պահված է։ Գծեք հաջորդ մալուխը։</string>
@@ -379,6 +381,7 @@
     <string name="y_arch">Կամար</string>
     <string name="y_swing">Ճոճանակ</string>
     <string name="y_bbq">Մանղալ</string>
+    <string name="y_green_area">Կանաչ գոտի</string>
     <string name="y_tree">Ծառ</string>
     <string name="yard_settings">Կարգավորումներ</string>
     <string name="yard_bill">Ինչ է պետք</string>
@@ -398,11 +401,20 @@
     <string name="y_pitch">Թեքություն</string>
     <string name="y_step">Սյուների քայլը</string>
     <string name="yard">Բակ</string>
+    <string name="backyard">Բակ</string>
+    <string name="route">Արահետ</string>
+    <string name="area_shape">Գծել գոտի</string>
+    <string name="draw_grass_area">Գծել խոտածածկ գոտի</string>
+    <string name="simplify">Պարզեցնել</string>
+    <string name="s_stone">Քար</string>
+    <string name="s_grass">Խոտ</string>
     <string name="yard_tap">Հիմա սեղմեք հատակագծի վրա, որտեղ այն կլինի</string>
     <string name="g_furniture">Կահույք</string>
     <string name="g_kitchen">Խոհանոց</string>
     <string name="g_bathroom">Լոգարան</string>
     <string name="g_heating">Ջեռուցում</string>
+    <string name="g_greenery">Կանաչապատում</string>
+    <string name="g_yard_build">Բակի կառույցներ</string>
     <string name="side_photos">Կողմեր</string>
     <string name="side_photos_about">Լուսանկար, թե ինչ է երևում հողամասից յուրաքանչյուր կողմ։ 3D-ում այն կանգնած է իր կողմում հեռու, որ տեսնեք՝ ինչն է որտեղ (արևը գնում է արևելքից հարավով դեպի արևմուտք)։</string>
     <string name="north">Հյուսիս</string>
@@ -471,4 +483,5 @@
     <string name="asset_from_file">Ֆայլ</string>
     <string name="asset_delete_q">Հեռացնե՞լ մոդելը գրադարանից։ Պլանների վրա պատճենները կմնան։</string>
     <string name="close">Փակել</string>
+    <string name="hint_pick">Հպեք այս բաժնի օբյեկտին՝ ընտրելու և կարգավորումները տեսնելու համար, քաշելը շարժում է պլանը։ Վերևի ✋ Ընտրել-ով կարող եք շարժել և փոխել, մյուս կոճակներն ավելացնում են նորը։</string>
 </resources>

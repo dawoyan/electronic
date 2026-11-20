@@ -294,7 +294,9 @@
     <string name="al_center">Центр</string>
     <string name="al_right">Вправо</string>
     <string name="al_even">Равный шаг</string>
-    <string name="simplify">Упростить</string>
+    <string name="export_for_ai">Экспортировать план для ИИ</string>
+    <string name="ai_exported">Файл плана для ИИ сохранён</string>
+    <string name="copy_diagnostics">Копировать диагностику</string>
     <string name="simplified">Убрано углов: %d</string>
     <string name="save">Сохранить</string>
     <string name="cable_saved">Сохранено. Рисуйте следующий кабель.</string>
@@ -379,6 +381,7 @@
     <string name="y_arch">Арка</string>
     <string name="y_swing">Качели</string>
     <string name="y_bbq">Мангал</string>
+    <string name="y_green_area">Зелёная зона</string>
     <string name="y_tree">Дерево</string>
     <string name="yard_settings">Настройки</string>
     <string name="yard_bill">Что нужно</string>
@@ -398,11 +401,20 @@
     <string name="y_pitch">Уклон</string>
     <string name="y_step">Шаг столбов</string>
     <string name="yard">Двор</string>
+    <string name="backyard">Двор</string>
+    <string name="route">Маршрут</string>
+    <string name="area_shape">Нарисовать зону</string>
+    <string name="draw_grass_area">Нарисовать газон</string>
+    <string name="simplify">Упростить</string>
+    <string name="s_stone">Камень</string>
+    <string name="s_grass">Трава</string>
     <string name="yard_tap">Теперь нажмите на плане, где он будет</string>
     <string name="g_furniture">Мебель</string>
     <string name="g_kitchen">Кухня</string>
     <string name="g_bathroom">Ванная</string>
     <string name="g_heating">Отопление</string>
+    <string name="g_greenery">Озеленение</string>
+    <string name="g_yard_build">Постройки</string>
     <string name="side_photos">Стороны</string>
     <string name="side_photos_about">Фото того, что видно с участка в каждую сторону. В 3D каждое стоит далеко на своей стороне, чтобы видеть, что где (солнце идёт с востока через юг на запад).</string>
     <string name="north">Север</string>
@@ -471,4 +483,5 @@
     <string name="asset_from_file">Файл</string>
     <string name="asset_delete_q">Убрать модель из библиотеки? Копии на планах останутся.</string>
     <string name="close">Закрыть</string>
+    <string name="hint_pick">Коснитесь объекта этого меню, чтобы выбрать его и увидеть настройки; перетаскивание двигает план. ✋ Выбор вверху — двигать и менять; остальные кнопки добавляют новое.</string>
 </resources>

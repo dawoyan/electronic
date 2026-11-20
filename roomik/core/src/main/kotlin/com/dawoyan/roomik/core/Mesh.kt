@@ -10,8 +10,8 @@ object Palette {
     fun of(type: RoomType?): Int = colors[(type?.ordinal ?: 0) % colors.size]
 }
 
-/** A lamp as a light: position in metres (x, y up, z), the room it lights and its power. */
-class Light(val x: Float, val y: Float, val z: Float, val room: Int, val watts: Int)
+/** A lamp as a light: position in metres (x, y up, z), the room it lights, power and its controlling switch. */
+class Light(val id: Int, val x: Float, val y: Float, val z: Float, val room: Int, val watts: Int, val switchId: Int?)
 
 /**
  * Triangles of the plan in 3D, in metres: x is plan x, z is plan y, y is up. Each vertex is [STRIDE] floats:
@@ -104,6 +104,12 @@ class Mesh(
                 for (j in root.levels) for (rd in root.floor(j).roads) {
                     val pts = rd.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     val hw = rd.width / 2.0; val col = rd.surface.color; val y = groundY + lift
+                    if (rd.closed && pts.size >= 3) {
+                        // Landscape areas are flat polygons: grass, gravel and paving sit directly on the site.
+                        for (k in 1 until pts.lastIndex) { v(pts[0], y, 0f, 1f, 0f, col); v(pts[k], y, 0f, 1f, 0f, col); v(pts[k + 1], y, 0f, 1f, 0f, col) }
+                        lift += 0.003f
+                        continue
+                    }
                     for (k in 1 until pts.size) {
                         val a = pts[k - 1]; val b = pts[k]; if ((b - a).len < 1) continue
                         val n = (b - a).norm().left() * hw
@@ -547,8 +553,10 @@ class Mesh(
                     room = roomAt(p.face)
                     box(rect(p.face, P(1.0, 0.0), 12.0, 12.0), h - 0.4f, h, 0x555555)
                     kind = KIND_GLOW
+                    // The renderer uses this otherwise unused wall-centre field to identify this bulb for its fade.
+                    midX = p.point.id.toFloat(); midZ = 0f
                     box(rect(p.face, P(1.0, 0.0), 120.0, 120.0), h - 0.58f, h - 0.4f, 0xFFE7A0)
-                    lights += Light((p.face.x / 1000).toFloat(), base + h - 0.65f, (p.face.y / 1000).toFloat(), room, p.point.watts)
+                    lights += Light(p.point.id, (p.face.x / 1000).toFloat(), base + h - 0.65f, (p.face.y / 1000).toFloat(), room, p.point.watts, p.point.switchId)
                     continue
                 }
                 kind = KIND_WALL

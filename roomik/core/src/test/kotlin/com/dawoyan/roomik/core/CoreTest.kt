@@ -881,6 +881,50 @@ class CoreTest {
         assertEquals(null, com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikFile(p, false)))
     }
 
+    @Test fun boardExportKeepsLampWithItsSwitchEvenWhenAnotherBoardIsNearer() {
+        // A light may hang nearer to board b1, while its controlling switch is deliberately fed by b2.
+        // It must appear in b2's Elektronik export: the switch, not the lamp's coordinates, owns that circuit.
+        var p = Plan("t", "t", nodes = listOf(Node(1, 0, 0), Node(2, 10000, 0)), walls = listOf(Wall(1, 1, 2)),
+            points = listOf(
+                ElPoint(1, PointKind.BOARD, 0, 0, nx = 0.0, ny = 1.0, uid = "b1"),
+                ElPoint(2, PointKind.BOARD, 10000, 0, nx = 0.0, ny = 1.0, uid = "b2"),
+                ElPoint(3, PointKind.SWITCH, 8500, 0, nx = 0.0, ny = 1.0, board = "b2"),
+                ElPoint(4, PointKind.LAMP, 1000, 1000, switchId = 3)))
+        val b2 = Boards.all(p).first { it.key == "b2" }
+        val board = com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(p, b2, false))!!
+        assertEquals(1, board.rooms.flatMap { it.loads }.filter { it.kind == com.dawoyan.elektronik.core.LoadKind.LIGHTS }.sumOf { it.count })
+    }
+
+    @Test fun boardExportRequiresExplicitChoiceInMultiBoardPlan() {
+        // A room/place is only a name. With more than one board, a device with no chosen board is not silently
+        // claimed by the nearest board or by a shared feeder cable.
+        var p = Plan("t", "t", nodes = listOf(Node(1, 0, 0), Node(2, 10000, 0)), walls = listOf(Wall(1, 1, 2)),
+            points = listOf(
+                ElPoint(1, PointKind.BOARD, 0, 0, nx = 0.0, ny = 1.0, uid = "b1"),
+                ElPoint(2, PointKind.BOARD, 10000, 0, nx = 0.0, ny = 1.0, uid = "b2"),
+                ElPoint(3, PointKind.SOCKET, 8500, 0, nx = 0.0, ny = 1.0)))
+        p = PlanOps.addRoute(p, 1, 3, emptyList(), RouteLevel.FLOOR)
+        val b1 = Boards.all(p).first { it.key == "b1" }
+        val b2 = Boards.all(p).first { it.key == "b2" }
+        fun outlets(b: Boards.Ref) = com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(p, b, false))!!
+            .rooms.flatMap { it.loads }.filter { it.kind == com.dawoyan.elektronik.core.LoadKind.SOCKETS }.sumOf { it.count }
+        assertEquals(0, outlets(b1))
+        assertEquals(0, outlets(b2))
+    }
+
+    @Test fun boardExportUsesExplicitBoardEvenWhenCableElsewhere() {
+        var p = Plan("t", "t", nodes = listOf(Node(1, 0, 0), Node(2, 10000, 0)), walls = listOf(Wall(1, 1, 2)),
+            points = listOf(
+                ElPoint(1, PointKind.BOARD, 0, 0, nx = 0.0, ny = 1.0, uid = "house"),
+                ElPoint(2, PointKind.BOARD, 10000, 0, nx = 0.0, ny = 1.0, uid = "garage"),
+                // The load is explicitly assigned to garage; its room and an old cable route do not change that.
+                ElPoint(3, PointKind.SOCKET, 8500, 0, nx = 0.0, ny = 1.0, board = "garage")))
+        p = PlanOps.addRoute(p, 1, 3, emptyList(), RouteLevel.FLOOR)
+        val garage = Boards.all(p).first { it.key == "garage" }
+        val sent = com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(p, garage, false))!!
+        assertEquals(1, sent.rooms.flatMap { it.loads }.filter { it.kind == com.dawoyan.elektronik.core.LoadKind.SOCKETS }.sumOf { it.count })
+    }
+
     @Test fun linesAreNumberedOnTheirBoard() {
         var p = Plan("t", "t", nodes = listOf(Node(1, 0, 0), Node(2, 10000, 0)), walls = listOf(Wall(1, 1, 2)),
             points = listOf(ElPoint(1, PointKind.BOARD, 9500, 100, nx = 0.0, ny = 1.0, uid = "b"),
@@ -927,8 +971,8 @@ class CoreTest {
         // a garage on the ground: one wall, its board fed from the house board, sockets and lamps
         val site = Plan("s", "s", nodes = listOf(Node(1, 0, 0), Node(2, 10000, 0)), walls = listOf(Wall(1, 1, 2)),
             points = listOf(ElPoint(1, PointKind.BOARD, 9500, 100, nx = 0.0, ny = 1.0, uid = "gar", name = "гараж", source = "house"),
-                ElPoint(2, PointKind.SOCKET, 8000, 100, nx = 0.0, ny = 1.0), ElPoint(3, PointKind.SOCKET, 6000, 100, nx = 0.0, ny = 1.0),
-                ElPoint(4, PointKind.LAMP, 5000, 2000)))
+                ElPoint(2, PointKind.SOCKET, 8000, 100, nx = 0.0, ny = 1.0, board = "gar"), ElPoint(3, PointKind.SOCKET, 6000, 100, nx = 0.0, ny = 1.0, board = "gar"),
+                ElPoint(4, PointKind.LAMP, 5000, 2000, board = "gar")))
         val root = Plan("t", "t", points = listOf(ElPoint(1, PointKind.BOARD, 0, 0, uid = "house", name = "дом")), site = site)
         val gar = Boards.all(root).first { it.key == "gar" }
         val board = com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(root, gar, true))!!

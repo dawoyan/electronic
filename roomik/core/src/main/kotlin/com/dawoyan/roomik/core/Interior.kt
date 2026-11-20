@@ -25,6 +25,13 @@ object Catalog {
         CatalogItem("radiator", 800, 100, 600, 0xECEFF1),
         CatalogItem("ac_out", 850, 320, 600, 0xE8E8E6, z = 1800), CatalogItem("ac_in", 900, 250, 300, 0xF4F4F2, z = 2200),
         CatalogItem("chimney", 600, 600, 4500, 0x6E4A3A),
+        // Network equipment: active gear, termination and typical endpoints. They remain ordinary editable plan items;
+        // LAN routes themselves are drawn with the Network system.
+        CatalogItem("router", 300, 220, 60, 0x26384A), CatalogItem("network_switch", 440, 220, 45, 0x26384A),
+        CatalogItem("access_point", 220, 220, 45, 0xF5F5F0), CatalogItem("modem_ont", 220, 160, 50, 0xF5F5F0),
+        CatalogItem("patch_panel", 480, 80, 45, 0x313942), CatalogItem("network_rack", 600, 600, 1200, 0x313942),
+        CatalogItem("server_nas", 450, 400, 180, 0x38434D), CatalogItem("nvr", 400, 300, 80, 0x38434D),
+        CatalogItem("ip_camera", 150, 180, 120, 0xE8ECEF, z = 2400), CatalogItem("network_outlet", 100, 60, 100, 0xF5F5F5, z = 300),
     )
     fun of(id: String): CatalogItem = all.firstOrNull { it.id == id } ?: all[0]
 
@@ -34,6 +41,7 @@ object Catalog {
         KITCHEN(listOf("cabinet", "sink", "stove", "fridge", "washer", "table", "chair")),
         BATHROOM(listOf("bath", "toilet", "sink", "washer", "cabinet")),
         HEATING(listOf("radiator", "fireplace", "chimney", "ac_in", "ac_out")),
+        NETWORK(listOf("router", "network_switch", "access_point", "modem_ont", "patch_panel", "network_rack", "server_nas", "nvr", "ip_camera", "network_outlet")),
     }
 
     /** What stands outside: shown with the yard constructions. */

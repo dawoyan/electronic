@@ -232,7 +232,8 @@ object PlanPdf {
     private fun symbol(c: Canvas, kind: PointKind, cx: Float, cy: Float, r: Float) {
         val fill = when (kind) {
             PointKind.SOCKET -> 0xFFF08A24; PointKind.SWITCH -> 0xFF2F7FD6; PointKind.LAMP -> 0xFFFFD23F
-            PointKind.APPLIANCE -> 0xFFC0392B; PointKind.BOARD -> 0xFF8D97A5; PointKind.RISER -> 0xFF8E6CC9; PointKind.JUNCTION -> 0xFFD0342C
+            PointKind.APPLIANCE -> 0xFFC0392B; PointKind.BOARD -> 0xFF8D97A5; PointKind.LOW_CURRENT_BOARD -> 0xFF325A7A; PointKind.LOW_CURRENT_BOX -> 0xFF2E9E5B
+            PointKind.RISER -> 0xFF8E6CC9; PointKind.JUNCTION -> 0xFFD0342C
         }.toInt()
         c.drawCircle(cx, cy, r, paint(fill))
         val ink = paint(0xFF30343C.toInt(), stroke = 0.6f)
@@ -241,7 +242,8 @@ object PlanPdf {
             PointKind.SOCKET -> { c.drawCircle(cx - r * 0.38f, cy, r * 0.16f, paint(0xFF30343C.toInt())); c.drawCircle(cx + r * 0.38f, cy, r * 0.16f, paint(0xFF30343C.toInt())) }
             PointKind.SWITCH -> c.drawLine(cx - r * 0.35f, cy + r * 0.45f, cx + r * 0.35f, cy - r * 0.45f, ink)
             PointKind.LAMP -> { val q = r * 0.5f; c.drawLine(cx - q, cy - q, cx + q, cy + q, ink); c.drawLine(cx - q, cy + q, cx + q, cy - q, ink) }
-            PointKind.BOARD -> c.drawRect(RectF(cx - r * 0.45f, cy - r * 0.5f, cx + r * 0.45f, cy + r * 0.5f), ink)
+            PointKind.BOARD, PointKind.LOW_CURRENT_BOARD -> c.drawRect(RectF(cx - r * 0.45f, cy - r * 0.5f, cx + r * 0.45f, cy + r * 0.5f), ink)
+            PointKind.LOW_CURRENT_BOX -> c.drawCircle(cx, cy, r * 0.4f, paint(Color.WHITE))
             PointKind.APPLIANCE -> c.drawLine(cx, cy - r * 0.6f, cx, cy + r * 0.6f, paint(Color.WHITE, stroke = 1f))
             PointKind.RISER -> { c.drawLine(cx, cy - r * 0.6f, cx, cy + r * 0.6f, paint(Color.WHITE, stroke = 1f)); c.drawLine(cx - r * 0.4f, cy, cx + r * 0.4f, cy, paint(Color.WHITE, stroke = 1f)) }
             PointKind.JUNCTION -> c.drawCircle(cx, cy, r * 0.4f, paint(Color.WHITE))

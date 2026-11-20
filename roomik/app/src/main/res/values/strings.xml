@@ -294,7 +294,9 @@
     <string name="al_center">Center</string>
     <string name="al_right">Right</string>
     <string name="al_even">Even spacing</string>
-    <string name="simplify">Simplify</string>
+    <string name="export_for_ai">Export plan for AI</string>
+    <string name="ai_exported">AI plan export saved</string>
+    <string name="copy_diagnostics">Copy diagnostics</string>
     <string name="simplified">Corners removed: %d</string>
     <string name="save">Save</string>
     <string name="cable_saved">Saved. Draw the next cable.</string>
@@ -379,6 +381,7 @@
     <string name="y_arch">Arch</string>
     <string name="y_swing">Swing</string>
     <string name="y_bbq">Grill</string>
+    <string name="y_green_area">Green area</string>
     <string name="y_tree">Tree</string>
     <string name="yard_settings">Settings</string>
     <string name="yard_bill">What it takes</string>
@@ -398,11 +401,20 @@
     <string name="y_pitch">Pitch</string>
     <string name="y_step">Posts apart</string>
     <string name="yard">Yard</string>
+    <string name="backyard">Backyard</string>
+    <string name="route">Route</string>
+    <string name="area_shape">Draw area</string>
+    <string name="draw_grass_area">Draw grass area</string>
+    <string name="simplify">Simplify</string>
+    <string name="s_stone">Stone</string>
+    <string name="s_grass">Grass</string>
     <string name="yard_tap">Now tap the plan where it goes</string>
     <string name="g_furniture">Furniture</string>
     <string name="g_kitchen">Kitchen</string>
     <string name="g_bathroom">Bathroom</string>
     <string name="g_heating">Heating</string>
+    <string name="g_greenery">Greenery</string>
+    <string name="g_yard_build">Yard structures</string>
     <string name="side_photos">Sides</string>
     <string name="side_photos_about">A photo of what you see looking out each way from the plot. In 3D each stands far out on its side, so you see what is where (the sun moves from east through south to west).</string>
     <string name="north">North</string>
@@ -471,4 +483,5 @@
     <string name="asset_from_file">File</string>
     <string name="asset_delete_q">Remove this model from the library? Copies already on plans stay.</string>
     <string name="close">Close</string>
+    <string name="hint_pick">Tap something of this menu to pick it and see its settings; a drag moves the plan. ✋ Select above to move and change things; the other chips add new ones.</string>
 </resources>

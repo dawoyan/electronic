@@ -58,17 +58,38 @@ object Boards {
         }
     }
 
-    /** The house with only what board [b] feeds: its own points (other boards and their points left out) and cables. */
-    fun only(root: Plan, b: Ref): Plan {
+    /** The house with only what board [b] feeds: its own points (other boards and their points left out) and cables.
+     * With [requireEvidence], an automatic point is included only when its cable reaches this board; this is used for
+     * exporting one board, where silently assigning an unconnected point to the nearest board is unsafe. */
+    fun only(root: Plan, b: Ref, requireEvidence: Boolean = false): Plan {
         val boards = all(root)
         var r = root
         for (fi in root.levels) {
             val f = root.floor(fi)
+            val byId = f.points.associateBy { it.id }
+            /** The board reached by the currently drawn cable. */
+            fun wiredBoard(p: ElPoint): Ref? {
+                val last = Circuits.toBoard(f, p.id).lastOrNull() ?: return null
+                val end = listOf(last.from, last.to).firstOrNull { id -> byId[id]?.kind == PointKind.BOARD } ?: return null
+                return boards.firstOrNull { it.floor == fi && it.point.id == end }
+            }
+            /** In a one-board house every load is naturally on that board. In a multi-board export, ownership is an
+             * explicit device setting, not a room/place name and not a cable route which may be a shared feeder. */
+            fun automaticBoard(p: ElPoint): Ref? = if (requireEvidence)
+                p.board?.let { of(root, boards, fi, p) } ?: boards.singleOrNull()
+            else wiredBoard(p) ?: p.board?.let { of(root, boards, fi, p) } ?: of(root, boards, fi, p)
+            // A lamp belongs to the board of the switch which controls it.  Its position can be closer to another
+            // board (especially for outdoor and garage lights), but it is still part of that switch's circuit.
+            fun feeds(p: ElPoint): Ref? = if (requireEvidence) {
+                p.board?.let { of(root, boards, fi, p) } ?: if (p.kind == PointKind.LAMP) p.switchId?.let(byId::get)?.let(::feeds) else automaticBoard(p)
+            } else wiredBoard(p) ?: p.board?.let { of(root, boards, fi, p) } ?: if (p.kind == PointKind.LAMP)
+                p.switchId?.let(byId::get)?.let(::feeds) ?: automaticBoard(p)
+            else automaticBoard(p)
             val keep = f.points.filter { p ->
                 when (p.kind) {
                     PointKind.BOARD -> keyOf(fi, p) == b.key
                     PointKind.RISER -> true
-                    else -> of(root, boards, fi, p)?.key == b.key
+                    else -> feeds(p)?.key == b.key
                 }
             }
             val ids = keep.map { it.id }.toSet()
