@@ -12,11 +12,11 @@ object WallView {
     const val BAND = 500.0
 
     /**
-     * Wall [wallId] seen from its [side] (+1: the side its left normal points to, looking from corner a to b; -1: the
-     * other). [origin] is the viewer's left end on the centre line, [right] the direction to the viewer's right, [toViewer]
-     * the normal out of the face.
+     * The walls [walls] (in one line: a side of a room made of several pieces) seen from the side [toViewer] points to.
+     * [origin] is the viewer's left end (the corner of the face) on the centre line, [right] the direction to the
+     * viewer's right, [toViewer] the normal out of the face.
      */
-    class Face(val wallId: Int, val side: Int, val origin: P, val right: P, val toViewer: P, val length: Double, val height: Int, val thickness: Int) {
+    class Face(val walls: List<Int>, val origin: P, val right: P, val toViewer: P, val length: Double, val height: Int, val thickness: Int) {
         fun u(p: P) = dot(p - origin, right)
         /** Signed distance from the wall's centre line, towards the viewer. */
         fun s(p: P) = dot(p - origin, toViewer)
@@ -38,18 +38,89 @@ object WallView {
 
     class View(val face: Face, val devices: List<Dev>, val cables: List<Run>, val pipes: List<Run>, val holes: List<Hole>)
 
+    /** Wall [wallId] seen from its [side] (+1: the side its left normal points to, looking from corner a to b; -1: the other). */
     fun face(plan: Plan, wallId: Int, side: Int): Face? {
         val w = plan.wall(wallId) ?: return null
         val a = plan.pos(w.a) ?: return null
         val b = plan.pos(w.b) ?: return null
-        val len = (b - a).len
-        if (len < 1) return null
-        val d = (b - a).norm()
-        val n = d.left() * side.toDouble()
+        if ((b - a).len < 1) return null
+        return faceOf(plan, listOf(wallId), (b - a).norm().left() * side.toDouble())
+    }
+
+    /** Walls [walls] in one line seen from the side [toViewer] points to, from corner to corner of that face. */
+    fun faceOf(plan: Plan, walls: List<Int>, toViewer: P): Face? {
+        val ws = walls.mapNotNull { plan.wall(it) }.filter { plan.pos(it.a) != null && plan.pos(it.b) != null }
+        if (ws.isEmpty()) return null
+        val n = toViewer.norm()
         // the viewer stands out on n looking at the wall: their right hand is n turned a quarter clockwise on the plan
         val r = P(n.y, -n.x)
-        val origin = if (dot(r, d) > 0) a else b
-        return Face(wallId, side, origin, r, n, len, plan.heightOf(w), w.thickness)
+        val c0 = plan.pos(ws[0].a)!!
+        val shapes = WallShapes.build(plan).associateBy { it.wall.id }
+        // the face's own corners (mitred where it meets other walls): where it starts and ends for the viewer
+        val corners = ws.flatMap { w ->
+            val sh = shapes[w.id] ?: return@flatMap listOf(plan.pos(w.a)!!, plan.pos(w.b)!!)
+            if (dot((sh.b - sh.a).norm().left(), n) > 0) listOf(sh.aL, sh.bL) else listOf(sh.aR, sh.bR)
+        }
+        val us = corners.map { dot(it - c0, r) }
+        val u0 = us.min(); val u1 = us.max()
+        if (u1 - u0 < 1) return null
+        return Face(ws.map { it.id }, c0 + r * u0, r, n, u1 - u0, ws.maxOf { plan.heightOf(it) }, ws.maxOf { it.thickness })
+    }
+
+    /** One face per straight run: faces of walls in one line, facing the same way and touching, joined. */
+    fun merge(plan: Plan, sides: List<Pair<Int, P>>): List<Face> {
+        class S(val wall: Int, val n: P, val u0: Double, val u1: Double, val off: Double)
+        val ss = sides.mapNotNull { (id, n0) ->
+            val w = plan.wall(id) ?: return@mapNotNull null
+            val a = plan.pos(w.a) ?: return@mapNotNull null; val b = plan.pos(w.b) ?: return@mapNotNull null
+            val n = n0.norm(); val r = P(n.y, -n.x)
+            S(id, n, minOf(dot(a, r), dot(b, r)), maxOf(dot(a, r), dot(b, r)), dot(a, n))
+        }
+        val out = ArrayList<Face>()
+        val groups = ss.groupBy { Triple(Math.round(it.n.x * 1000), Math.round(it.n.y * 1000), Math.round(it.off / 10)) }
+        for (g in groups.values) {
+            var chain = ArrayList<S>()
+            for (x in g.sortedBy { it.u0 }) {
+                if (chain.isNotEmpty() && (x.u0 > chain.maxOf { it.u1 } + 50 || blocked(plan, chain.last().wall, x.wall, x.n))) { faceOf(plan, chain.map { it.wall }, chain[0].n)?.let { out += it }; chain = ArrayList() }
+                chain += x
+            }
+            if (chain.isNotEmpty()) faceOf(plan, chain.map { it.wall }, chain[0].n)?.let { out += it }
+        }
+        return out
+    }
+
+    /** True when another wall leaves the corner shared by walls [a] and [b] towards the viewer ([n]): their faces are apart. */
+    private fun blocked(plan: Plan, a: Int, b: Int, n: P): Boolean {
+        val wa = plan.wall(a) ?: return false; val wb = plan.wall(b) ?: return false
+        val node = listOf(wa.a, wa.b).firstOrNull { it == wb.a || it == wb.b } ?: return false
+        val c = plan.pos(node) ?: return false
+        return plan.walls.any { w ->
+            w.id != a && w.id != b && (w.a == node || w.b == node) &&
+                (plan.pos(if (w.a == node) w.b else w.a)?.let { dot((it - c).norm(), n) > 0.3 } ?: false)
+        }
+    }
+
+    /** The sides of [room] seen from inside it, one face per straight side. */
+    fun roomFaces(plan: Plan, room: Room): List<Face> {
+        val ids = room.nodeIds
+        val sides = ids.indices.mapNotNull { i ->
+            val a = ids[i]; val b = ids[(i + 1) % ids.size]
+            val w = plan.walls.firstOrNull { (it.a == a && it.b == b) || (it.a == b && it.b == a) } ?: return@mapNotNull null
+            val pa = plan.pos(a) ?: return@mapNotNull null; val pb = plan.pos(b) ?: return@mapNotNull null
+            var n = (pb - pa).norm().left()
+            if (!Geo.inside((pa + pb) * 0.5 + n * (w.thickness / 2.0 + 50), room.polygon)) n = n * -1.0
+            w.id to n
+        }
+        return merge(plan, sides)
+    }
+
+    /** The faces of the walls looking out of the house (to no room), one per straight run. */
+    fun outsideFaces(plan: Plan, rooms: List<Room> = Rooms.detect(plan)): List<Face> {
+        val sides = WallShapes.build(plan).flatMap { sh ->
+            val n = (sh.b - sh.a).norm().left()
+            listOf(n, n * -1.0).filter { m -> rooms.none { Geo.inside(sh.mid + m * (sh.wall.thickness / 2.0 + 80), it.polygon) } }.map { sh.wall.id to it }
+        }
+        return merge(plan, sides)
     }
 
     /** Clips the plan segment p0→p1 (heights z0→z1) to the band u ∈ [u0, u1], s ∈ [s0, s1]; null when it misses. */
@@ -88,8 +159,7 @@ object WallView {
         listOf(a.u0 to a.z0, a.u1 to a.z1).any { (u, z) -> Math.hypot(u - b.u0, z - b.z0) < 40 || Math.hypot(u - b.u1, z - b.z1) < 40 }
 
     fun build(plan: Plan, f: Face): View {
-        val wall = plan.wall(f.wallId)
-        val a = wall?.let { plan.pos(it.a) }; val b = wall?.let { plan.pos(it.b) }
+        val segs = f.walls.mapNotNull { id -> plan.wall(id)?.let { w -> val a = plan.pos(w.a); val b = plan.pos(w.b); if (a != null && b != null) a to b else null } }
         val m = f.thickness / 2.0
         val devs = ArrayList<Dev>()
         for (p in plan.points) {
@@ -97,7 +167,7 @@ object WallView {
             if (p.kind.free) {
                 val s = f.s(c); val u = f.u(c)
                 if (s in -5.0..(m + BAND) && u in 0.0..f.length) devs += Dev(p, u, Cables.end(plan, p).second.toDouble(), false, true)
-            } else if (a != null && b != null && Geo.distToSegment(c, a, b) <= 5) {
+            } else if (segs.any { (a, b) -> Geo.distToSegment(c, a, b) <= 5 }) {
                 devs += Dev(p, f.u(c).coerceIn(0.0, f.length), p.height.toDouble(), dot(P(p.nx, p.ny), f.toViewer) < 0, false)
             }
         }
@@ -106,11 +176,15 @@ object WallView {
             val h = pp.height.toDouble()
             pieces(f, pp.id, pp.points.map { Triple(it.x.toDouble(), h, it.y.toDouble()) })
         }
-        val sameDir = wall != null && a != null && b != null && dot(f.right, b - a) > 0
-        val holes = Interior.openings(plan)[f.wallId].orEmpty().map { o ->
-            val u0 = if (sameDir) o.t0 else f.length - o.t1
-            val u1 = if (sameDir) o.t1 else f.length - o.t0
-            Hole(o.opening, u0, u1, o.opening.sill.toDouble(), (o.opening.sill + o.opening.height).toDouble())
+        val placed = Interior.openings(plan)
+        val holes = f.walls.flatMap { id ->
+            val w = plan.wall(id) ?: return@flatMap emptyList()
+            val a = plan.pos(w.a) ?: return@flatMap emptyList(); val b = plan.pos(w.b) ?: return@flatMap emptyList()
+            val d = (b - a).norm()
+            placed[id].orEmpty().map { o ->
+                val ua = f.u(a + d * o.t0); val ub = f.u(a + d * o.t1)
+                Hole(o.opening, minOf(ua, ub), maxOf(ua, ub), o.opening.sill.toDouble(), (o.opening.sill + o.opening.height).toDouble())
+            }
         }
         return View(f, devs, cables, pipes, holes)
     }
@@ -138,9 +212,18 @@ object WallView {
         return PlanOps.keepSquare(plan, after, id)
     }
 
-    /** The faces of the floor that have something on them, each wall at most twice (one per side). */
-    fun faces(plan: Plan): List<View> = plan.walls.flatMap { w -> listOf(1, -1).mapNotNull { sd -> face(plan, w.id, sd)?.let { build(plan, it) } } }
-        .filter { hasAnything(it) }
+    /**
+     * The faces of the floor that have something on them: each room's sides from inside, the house's outside, and any
+     * wall left over (a partition standing free) on both its sides.
+     */
+    fun faces(plan: Plan): List<View> {
+        val rooms = Rooms.detect(plan)
+        val all = rooms.flatMap { roomFaces(plan, it) } + outsideFaces(plan, rooms)
+        fun key(id: Int, n: P) = id to (Math.round(n.x * 100) to Math.round(n.y * 100))
+        val done = all.flatMap { f -> f.walls.map { key(it, f.toViewer) } }.toSet()
+        val rest = plan.walls.flatMap { w -> listOf(1, -1).mapNotNull { sd -> face(plan, w.id, sd) } }.filter { f -> key(f.walls[0], f.toViewer) !in done }
+        return (all + rest).map { build(plan, it) }.filter { hasAnything(it) }
+    }
 }
 
 /**

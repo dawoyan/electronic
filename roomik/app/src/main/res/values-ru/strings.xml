@@ -499,4 +499,6 @@
     <string name="schema_wall">Стена %1$s · вид из: %2$s · %3$s м</string>
     <string name="schema_cables">Кабели</string>
     <string name="schema_note">У каждого кабеля метка: щит-линия и буква каждого куска от щита (1-3b). Те же метки на плане и на каждой стене.</string>
+    <string name="wv_height_cm">Высота, см</string>
+    <string name="wv_along_cm">От левого угла, см</string>
 </resources>

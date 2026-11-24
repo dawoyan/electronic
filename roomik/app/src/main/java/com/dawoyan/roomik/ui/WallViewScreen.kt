@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -70,20 +71,20 @@ fun faceSideName(plan: Plan, f: WallView.Face): String {
 }
 
 /**
- * Wall [wallId] seen straight on from [side0]: its doors and windows, the devices on it and the cables and pipes running
+ * The walls [walls] (a side of a room) seen straight on from the side [n0] points to: its doors and windows, the devices on it and the cables and pipes running
  * over it, each cable with its tag (the same as on the plan and in the printed schema). A device dragged moves up or
  * down (its height), or along the wall; the cables follow.
  */
 @Composable
-fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> Unit) {
-    var side by remember(wallId) { mutableStateOf(side0) }
-    var picked by remember(wallId) { mutableStateOf<Int?>(null) }
+fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.core.P, onDismiss: () -> Unit) {
+    var side by remember(walls) { mutableStateOf(n0) }
+    var picked by remember(walls) { mutableStateOf<Int?>(null) }
     // two fingers zoom (pinch) and move the view; one finger on empty space moves it too
-    var zoom by remember(wallId, side) { mutableStateOf(1f) }
-    var pan by remember(wallId, side) { mutableStateOf(Offset.Zero) }
+    var zoom by remember(walls, side) { mutableStateOf(1f) }
+    var pan by remember(walls, side) { mutableStateOf(Offset.Zero) }
     val plan = vm.plan ?: return
     val root = vm.root ?: return
-    val face = WallView.face(plan, wallId, side) ?: run { onDismiss(); return }
+    val face = WallView.faceOf(plan, walls, side) ?: run { onDismiss(); return }
     val view = remember(plan, side) { WallView.build(plan, face) }
     val tags = remember(root, vm.floor) { CableTags.of(root, vm.floor) }
     val tm = rememberTextMeasurer()
@@ -99,7 +100,7 @@ fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> U
                         Text(stringResource(R.string.wv_from, from), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (zoom != 1f || pan != Offset.Zero) TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("⤢", fontSize = 20.sp) }
-                    OutlinedButton(onClick = { side = -side; picked = null }) { Text(stringResource(R.string.wv_other_side)) }
+                    OutlinedButton(onClick = { side = side * -1.0; picked = null }) { Text(stringResource(R.string.wv_other_side)) }
                     TextButton(onClick = onDismiss) { Text("✕", fontSize = 20.sp) }
                 }
                 Canvas(Modifier.fillMaxWidth().weight(1f).background(Color(0xFFF7F5F0)).clipToBounds().pointerInput(side) {
@@ -107,7 +108,7 @@ fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> U
                         val down = awaitFirstDown()
                         // the latest plan and face: the gesture handler lives on while the plan changes under it
                         val plan = vm.plan ?: return@awaitEachGesture
-                        val face = WallView.face(plan, wallId, side) ?: return@awaitEachGesture
+                        val face = WallView.faceOf(plan, walls, side) ?: return@awaitEachGesture
                         val view = WallView.build(plan, face)
                         val w = size.width.toFloat(); val h = size.height.toFloat()
                         val fr = frame(w, h, face, density, zoom, pan)
@@ -171,17 +172,12 @@ fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> U
                 Column(Modifier.fillMaxWidth().height(230.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
                     if (pd != null) {
                         Text(pointName(pd.point.kind) + pd.point.name.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(), fontWeight = FontWeight.Bold)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(stringResource(R.string.wv_height, cm(pd.z)), Modifier.width(150.dp))
-                            for (dz in listOf(-50, 50)) OutlinedButton(onClick = { vm.commit(WallView.setHeight(plan, face, pd.point.id, pd.z.roundToInt() + dz), plan, tidy = false) }) {
-                                Text(if (dz < 0) "↓ 5" else "↑ 5")
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(stringResource(R.string.wv_along, cm(pd.u)), Modifier.width(150.dp))
-                            for (du in listOf(-50, 50)) OutlinedButton(onClick = { vm.commit(WallView.slide(plan, face, pd.point.id, pd.u + du), plan, tidy = false) }) {
-                                Text(if (du < 0) "← 5" else "→ 5")
-                            }
+                        // typed in centimetres: the height from the floor, the place from the wall's left corner
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CmField(stringResource(R.string.wv_height_cm), pd.z, pd.point.id, Modifier.weight(1f)) { mm ->
+                                vm.commit(WallView.setHeight(plan, face, pd.point.id, mm.roundToInt()), plan, tidy = false) }
+                            if (!pd.free) CmField(stringResource(R.string.wv_along_cm), pd.u, pd.point.id, Modifier.weight(1f)) { mm ->
+                                vm.commit(WallView.slide(plan, face, pd.point.id, mm), plan, tidy = false) }
                         }
                     } else Text(stringResource(if (WallView.hasAnything(view)) R.string.wv_hint else R.string.wv_empty), style = MaterialTheme.typography.bodySmall)
                     // the cables on this face, by tag
@@ -331,4 +327,19 @@ private fun DrawScope.plate(tm: androidx.compose.ui.text.TextMeasurer, text: Str
     drawRoundRect(bg, Offset(center.x - t.size.width / 2 - pad, center.y - t.size.height / 2 - pad / 2),
         Size(t.size.width + 2 * pad, t.size.height + pad), androidx.compose.ui.geometry.CornerRadius(4f * density))
     drawText(t, topLeft = Offset(center.x - t.size.width / 2, center.y - t.size.height / 2))
+}
+
+/** A number in centimetres, set when the keyboard's ✓ (Done) is pressed or the field is left. */
+@Composable
+private fun CmField(label: String, mm: Double, key: Int, modifier: Modifier, onSet: (Double) -> Unit) {
+    var text by remember(key, mm) { mutableStateOf(cm(mm)) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun apply() { text.replace(',', '.').toDoubleOrNull()?.let { v -> if (Math.abs(v * 10 - mm) >= 1) onSet(v * 10) } }
+    androidx.compose.material3.OutlinedTextField(
+        value = text, onValueChange = { t -> text = t.filter { it.isDigit() || it == '.' || it == ',' } },
+        label = { Text(label) }, singleLine = true, modifier = modifier.onFocusChanged { if (!it.isFocused) apply() },
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+            imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { apply(); keyboard?.hide() }),
+    )
 }

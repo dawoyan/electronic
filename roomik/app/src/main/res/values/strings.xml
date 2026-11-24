@@ -499,4 +499,6 @@
     <string name="schema_wall">Wall %1$s · seen from %2$s · %3$s m</string>
     <string name="schema_cables">Cables</string>
     <string name="schema_note">Each cable has a tag: board-line and a letter for each piece from the board out (1-3b). The same tags are on the plan and on each wall.</string>
+    <string name="wv_height_cm">Height, cm</string>
+    <string name="wv_along_cm">From left corner, cm</string>
 </resources>

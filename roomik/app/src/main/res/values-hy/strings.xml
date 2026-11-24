@@ -499,4 +499,6 @@
     <string name="schema_wall">Պատ %1$s · տեսքը՝ %2$s · %3$s մ</string>
     <string name="schema_cables">Մալուխներ</string>
     <string name="schema_note">Ամեն մալուխ ունի պիտակ՝ վահան-գիծ և տառ ամեն կտորի համար վահանից դուրս (1-3b)։ Նույն պիտակները պլանի և ամեն պատի վրա են։</string>
+    <string name="wv_height_cm">Բարձրություն, սմ</string>
+    <string name="wv_along_cm">Ձախ անկյունից, սմ</string>
 </resources>

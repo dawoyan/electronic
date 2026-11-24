@@ -69,4 +69,24 @@ class WallViewTest {
         assertEquals(setOf("1-1a", "1-1b"), tags.values.toSet())
         assertEquals("1-1a", tags[p.routes.first().id])
     }
+
+    @Test fun aRoomSideOfTwoWallsIsOneFace() {
+        var p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
+        // a wall going off the right side splits it into two pieces
+        p = PlanOps.addWall(p, 4000, 1500, 6000, 1500, 200)
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(3950.0, 500.0), 500.0)!!
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(3950.0, 2500.0), 500.0)!!
+        val room = Rooms.detect(p).single()
+        val faces = WallView.roomFaces(p, room)
+        assertEquals(4, faces.size)
+        val right = faces.single { it.walls.size == 2 }
+        // from inner corner to inner corner
+        assertEquals(2800.0, right.length, 1.0)
+        val v = WallView.build(p, right)
+        assertEquals(2, v.devices.count { !it.behind && it.point.kind == PointKind.SOCKET })
+        // outside: the right side is two faces (the wall going off is between them), plus that wall's two sides
+        val out = WallView.outsideFaces(p)
+        assertTrue(out.none { f -> f.walls.containsAll(right.walls) })
+        assertTrue(WallView.faces(p).any { it.face.walls.size == 2 })
+    }
 }
