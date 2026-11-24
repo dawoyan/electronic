@@ -1035,7 +1035,12 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     } else if (!multi) {
                         val pos = pressed[0].position
                         // Neutral browse mode, and picking only: a single finger moves the plan and changes nothing.
-                        if (ed.browse || ed.pickOnly) {
+                        // a cable put into Edit (its chip) can have its turns dragged without ✋ Select
+                        val onCableHandle = (ed.sel as? Sel.RouteSel)?.takeIf { it.id == ed.editRouteId }?.let { rs ->
+                            before.routes.firstOrNull { it.id == rs.id }?.let { r -> routePlan(before, r) }?.let { pts ->
+                                val w0 = ed.toWorld(start)
+                                Lines.handles(pts, true).any { (it - w0).len <= nodeR * 1.6 / ed.scale } } } == true
+                        if (ed.browse || (ed.pickOnly && !onCableHandle)) {
                             val delta = pos - last
                             // a little finger jitter is still a tap (that picks)
                             if (!moved && (pos - start).getDistance() > viewConfiguration.touchSlop) moved = true
@@ -1260,7 +1265,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 ed.stroke = null
                 if (multi) return@awaitEachGesture
                 if (ed.browse) return@awaitEachGesture
-                if (ed.pickOnly && moved) return@awaitEachGesture
+                if (ed.pickOnly && moved && !((ed.sel as? Sel.RouteSel)?.id?.let { it == ed.editRouteId } == true && target != null)) return@awaitEachGesture
                 if (drawnStroke != null) {
                     if (drawnStroke.size >= 2) finishStroke(before, drawnStroke)
                     return@awaitEachGesture
@@ -1520,7 +1525,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             // A normal tap only inspects. Editing cable geometry/properties is deliberately long-press
                             // only, so an ordinary tap cannot accidentally put a cable into edit mode.
                             val longPress = System.currentTimeMillis() - pressedAt >= 500
-                            ed.editRouteId = if (longPress) h.id else null
+                            // a held tap, or a tap on the cable already picked, puts it into Edit: its turns can be dragged
+                            ed.editRouteId = if (longPress || ed.sel == h) h.id else null
                             ed.sel = h; ed.linking = null
                             DebugLog.add("electric: cable #${h.id} ${if (longPress) "long-press edit" else if (ed.editRouteId == h.id) "editing" else "selected"}")
                         }
@@ -1602,6 +1608,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                     return@awaitEachGesture
                                 }
                             } else { ed.lastTap = now to start; ed.selBeforeTap = ed.sel }
+                            // a cable tapped again once picked: into Edit, its turns can be dragged (a new one: just picked)
+                            if (h is Sel.RouteSel) ed.editRouteId = if (ed.sel == h) h.id else null
                             ed.sel = h; ed.linking = null
                             // nothing else there in Electrics or Systems: a tap in a room shows an arrow to each of its walls,
                             // outside the house an arrow to each outside wall; an arrow opens that wall seen straight on
