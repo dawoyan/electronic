@@ -427,6 +427,8 @@ fun EditorScreen(vm: AppViewModel) {
         if (plan.walls.isEmpty() && category == Tool.WALL) tool = Tool.WALL
         else { tool = Tool.SELECT; selectOnly = category }
     } }
+    // arrows to walls belong to the floor and menu they were asked on
+    LaunchedEffect(vm.floor, ed.category) { ed.look = null }
     LaunchedEffect(ed.tool, ed.category, ed.pointKind, ed.itemKind) { vm.saveEditorContext((if (ed.tool == Tool.SELECT) ed.category else ed.tool).name, ed.pointKind?.name, ed.itemKind) }
     // a type chosen in the row while picking: from now on taps add that (the menu's own tool, as the row's chips expect)
     LaunchedEffect(ed.pointKind, ed.cableMode, ed.itemKind, ed.yardKind, ed.systemMode, ed.roadArea) {
@@ -1605,8 +1607,12 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             // outside the house an arrow to each outside wall; an arrow opens that wall seen straight on
                             ed.look = if (h == null && (ed.scope == Tool.ELECTRIC || ed.scope == Tool.SYSTEMS)) {
                                 val rs = Rooms.detect(before)
-                                rs.firstOrNull { Geo.inside(w, it.inner) }?.let { com.dawoyan.roomik.core.WallView.roomFaces(before, it) }
+                                val faces = rs.firstOrNull { Geo.inside(w, it.inner) }?.let { com.dawoyan.roomik.core.WallView.roomFaces(before, it) }
                                     ?: if (rs.none { Geo.inside(w, it.polygon) }) com.dawoyan.roomik.core.WallView.outsideFaces(before, rs) else null
+                                // only walls with something of this menu on them: electrics in Electrics, pipes in Systems
+                                val electric = ed.scope == Tool.ELECTRIC
+                                faces?.filter { f -> com.dawoyan.roomik.core.WallView.build(before, f).let { v ->
+                                    if (electric) v.devices.any { !it.free } || v.cables.any { !it.stub } else v.pipes.isNotEmpty() } }?.takeIf { it.isNotEmpty() }
                             } else null
                             (h as? Sel.PointSel)?.let { hs -> before.points.firstOrNull { it.id == hs.id }?.let { p0 ->
                                 val toBoardIds = Circuits.toBoard(before, p0.id).map { it.id }
