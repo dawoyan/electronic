@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -106,6 +107,10 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                         Text(stringResource(R.string.wv_from, from), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (zoom != 1f || pan != Offset.Zero) TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("⤢", fontSize = 20.sp) }
+                    // cable labels on the wall shown or hidden (kept for the next wall)
+                    androidx.compose.material3.FilledTonalIconToggleButton(checked = wallLabels.value, onCheckedChange = { wallLabels.value = it }) {
+                        Text("🏷", fontSize = 18.sp, modifier = Modifier.alpha(if (wallLabels.value) 1f else 0.4f))
+                    }
                     OutlinedButton(onClick = { side = side * -1.0; picked = null }) { Text(stringResource(R.string.wv_other_side)) }
                     TextButton(onClick = onDismiss) { Text("✕", fontSize = 20.sp) }
                 }
@@ -179,7 +184,7 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                     }
                 }) {
                     val fr = frame(size.width, size.height, face, density, zoom, pan)
-                    drawWallView(this, plan, fr, view, tags, picked, accent, tm, opened)
+                    drawWallView(this, plan, fr, view, tags, picked, accent, tm, opened, wallLabels.value)
                 }
                 // the picked device: its height and place typed in cm, then the same settings as on the plan
                 val pd = picked?.let { id -> view.devices.firstOrNull { it.point.id == id } }
@@ -230,6 +235,9 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
     }
 }
 
+/** Cable labels on the wall view shown (the 🏷 button); kept while the app runs. */
+private val wallLabels = androidx.compose.runtime.mutableStateOf(true)
+
 fun cableColor(r: com.dawoyan.roomik.core.Route): Color = if (r.volts == 110) VOLT110 else mm2Color(r.mm2)
 
 /** Where the face is drawn: [k] px per mm, the floor's left end at ([x0], [y0]). */
@@ -247,7 +255,7 @@ private fun frame(w: Float, h: Float, f: WallView.Face, density: Float, zoom: Fl
 }
 
 private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.View, tags: Map<Int, String>, picked: Int?, accent: Color,
-    tm: androidx.compose.ui.text.TextMeasurer, opened: Int? = null) = with(ds) {
+    tm: androidx.compose.ui.text.TextMeasurer, opened: Int? = null, labels: Boolean = true) = with(ds) {
     val f = v.face
     val dp = density
     val ink = Color(0xFF3A3F4B)
@@ -367,7 +375,7 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     }
     // one tag per cable, on its longest piece on this face
     val st = TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
-    for ((id, rs) in v.cables.withIndex().filter { !it.value.behind && !it.value.stub && (mine == null || it.value.id in mine) }.groupBy { it.value.id }) {
+    if (labels) for ((id, rs) in v.cables.withIndex().filter { !it.value.behind && !it.value.stub && (mine == null || it.value.id in mine) }.groupBy { it.value.id }) {
         val (bi, best) = rs.maxBy { it.value.len }
         val step = WallView.laneStep(lanes[bi]) * (if (id == opened) (routes[id]?.cores ?: 3) * WIRE + 1.5f else LANE) * dp
         // tags of cables side by side staggered along the run, so they do not cover each other
