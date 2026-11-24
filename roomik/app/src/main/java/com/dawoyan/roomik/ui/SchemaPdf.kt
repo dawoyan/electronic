@@ -146,7 +146,12 @@ object SchemaPdf {
         }
         val pipes = plan.pipes.associateBy { it.id }
         val routes = plan.routes.associateBy { it.id }
-        fun run(r: WallView.Run, col: Int, w: Float) {
+        fun run(r: WallView.Run, col: Int, w: Float, lane: Int = 0) {
+            // cables on top of one another drawn side by side
+            val st = WallView.laneStep(lane) * 1.8f
+            val dx = if (Math.abs(r.z1 - r.z0) < 1) 0f else st; val dy = if (Math.abs(r.z1 - r.z0) < 1) st else 0f
+            fun x(u: Double) = x0 + (u * k).toFloat() + dx
+            fun y(z: Double) = y0 - (z * k).toFloat() + dy
             val alpha = if (r.behind) 0x55000000 else 0xFF000000.toInt()
             val cc = (col and 0x00FFFFFF) or alpha
             if (r.stub) {
@@ -155,7 +160,8 @@ object SchemaPdf {
             } else c.drawLine(x(r.u0), y(r.z0), x(r.u1), y(r.z1), PlanPdf.paint(cc, stroke = w).apply { if (r.behind) pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f) })
         }
         for (r in v.pipes) pipes[r.id]?.let { run(r, 0xFF000000.toInt() or it.system.color, 1.6f) }
-        for (r in v.cables) routes[r.id]?.let { run(r, PlanPdf.cableInk(it), 1.2f) }
+        val lanes = WallView.lanes(v.cables)
+        v.cables.forEachIndexed { i, r -> routes[r.id]?.let { run(r, PlanPdf.cableInk(it), 1.2f, lanes[i]) } }
         // devices with their heights
         for (d in v.devices) {
             val cx = x(d.u); val cy = y(d.z)

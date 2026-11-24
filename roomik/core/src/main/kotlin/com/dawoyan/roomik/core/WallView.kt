@@ -189,6 +189,32 @@ object WallView {
         return View(f, devs, cables, pipes, holes)
     }
 
+    /**
+     * Where each of [runs] goes among those lying on top of one another (cables sharing a run under the ceiling, or
+     * going down the wall together): 0 for the first, then 1, 2… so they can be drawn side by side.
+     */
+    fun lanes(runs: List<Run>): IntArray {
+        val lane = IntArray(runs.size)
+        fun place(idx: List<Int>, lo: (Run) -> Double, hi: (Run) -> Double) {
+            val done = ArrayList<Int>()
+            for (i in idx.sortedWith(compareBy({ lo(runs[it]) }, { runs[it].id }))) {
+                val r = runs[i]
+                val taken = done.filter { j -> runs[j].id != r.id && lo(runs[j]) < hi(r) - 1 && lo(r) < hi(runs[j]) - 1 }.map { lane[it] }.toSet()
+                lane[i] = generateSequence(0) { it + 1 }.first { it !in taken }
+                done += i
+            }
+        }
+        val idx = runs.indices.filter { !runs[it].stub }
+        idx.filter { abs(runs[it].z1 - runs[it].z0) < 1 }.groupBy { Math.round(runs[it].z0 / 30) to runs[it].behind }.values
+            .forEach { g -> place(g, { minOf(it.u0, it.u1) }, { maxOf(it.u0, it.u1) }) }
+        idx.filter { abs(runs[it].u1 - runs[it].u0) < 1 && abs(runs[it].z1 - runs[it].z0) >= 1 }.groupBy { Math.round(runs[it].u0 / 30) to runs[it].behind }.values
+            .forEach { g -> place(g, { minOf(it.z0, it.z1) }, { maxOf(it.z0, it.z1) }) }
+        return lane
+    }
+
+    /** Lane [k] as a sideways step: 0, +1, -1, +2, -2… */
+    fun laneStep(k: Int): Int = if (k == 0) 0 else if (k % 2 == 1) (k + 1) / 2 else -(k / 2)
+
     /** True when a device sits on the face, or a cable or pipe runs along it (in front, not behind, not just crossing). */
     fun hasAnything(v: View): Boolean = v.devices.any { !it.behind && !it.free } ||
         v.cables.any { !it.behind && it.len >= RUN } || v.pipes.any { !it.behind && it.len >= RUN }

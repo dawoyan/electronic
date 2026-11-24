@@ -89,4 +89,21 @@ class WallViewTest {
         assertTrue(out.none { f -> f.walls.containsAll(right.walls) })
         assertTrue(WallView.faces(p).any { it.face.walls.size == 2 })
     }
+
+    @Test fun cablesSharingARunGetTheirOwnLanes() {
+        var p = room()
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(3950.0, 2000.0), 500.0)!!
+        val (b, _, s2) = p.points.map { it.id }
+        p = PlanOps.addRoute(p, b, s2, emptyList(), RouteLevel.CEILING)
+        val w = rightWall(p)
+        val side = if (dot((p.pos(w.b)!! - p.pos(w.a)!!).norm().left(), P(-1.0, 0.0)) > 0) 1 else -1
+        val v = WallView.build(p, WallView.face(p, w.id, side)!!)
+        val ceiling = v.cables.withIndex().filter { !it.value.behind && !it.value.stub && kotlin.math.abs(it.value.z0 - it.value.z1) < 1 }
+        assertEquals(2, ceiling.map { it.value.id }.distinct().size)
+        val lanes = WallView.lanes(v.cables)
+        assertEquals(setOf(0, 1), ceiling.map { lanes[it.index] }.toSet())
+        // the board's two drops overlap too
+        val drops = v.cables.withIndex().filter { !it.value.stub && !it.value.behind && kotlin.math.abs(it.value.u0 - it.value.u1) < 1 && it.value.u0 < 1000 }
+        assertEquals(2, drops.map { lanes[it.index] }.toSet().size)
+    }
 }

@@ -181,7 +181,9 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                         }
                     } else Text(stringResource(if (WallView.hasAnything(view)) R.string.wv_hint else R.string.wv_empty), style = MaterialTheme.typography.bodySmall)
                     // the cables on this face, by tag
+                    // with a device picked only its own cables, else all on this face
                     val onFace = view.cables.filter { !it.behind }.map { it.id }.distinct()
+                        .filter { rid -> pd == null || plan.routes.firstOrNull { it.id == rid }?.let { it.from == pd.point.id || it.to == pd.point.id } == true }
                     for (rid in onFace) {
                         val r = plan.routes.firstOrNull { it.id == rid } ?: continue
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -253,8 +255,11 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     }
     // pipes, then cables; behind the wall faint and dashed
     val dash = PathEffect.dashPathEffect(floatArrayOf(8f * dp, 5f * dp))
-    fun run(r: WallView.Run, c: Color, width: Float) {
-        val a = fr.at(r.u0, r.z0); val b = fr.at(r.u1, r.z1)
+    fun run(r: WallView.Run, c: Color, width: Float, lane: Int = 0) {
+        // cables on top of one another drawn side by side
+        val step = WallView.laneStep(lane) * 6f * dp
+        val sh = if (abs(r.z1 - r.z0) < 1) Offset(0f, step) else Offset(step, 0f)
+        val a = fr.at(r.u0, r.z0) + sh; val b = fr.at(r.u1, r.z1) + sh
         val col = if (r.behind) c.copy(alpha = 0.3f) else c
         if (r.stub) {
             // where it goes off into the room (or through the wall)
@@ -274,7 +279,10 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     }
     val routes = plan.routes.associateBy { it.id }
     fun colorOf(id: Int) = routes[id]?.let { cableColor(it) } ?: Color(0xFFD0342C)
-    for (r in v.cables) run(r, colorOf(r.id), 4f * dp)
+    val lanes = WallView.lanes(v.cables)
+    v.cables.forEachIndexed { i, r -> run(r, colorOf(r.id), 4f * dp, lanes[i]) }
+    // a device picked: only its own cables are named
+    val mine = picked?.let { id -> plan.routes.filter { it.from == id || it.to == id }.map { it.id }.toSet() }
     // devices
     for (d in v.devices) {
         val o = fr.at(d.u, d.z)
@@ -308,9 +316,12 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     }
     // one tag per cable, on its longest piece on this face
     val st = TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
-    for ((id, rs) in v.cables.filter { !it.behind && !it.stub }.groupBy { it.id }) {
-        val best = rs.maxBy { it.len }
-        val mid = fr.at((best.u0 + best.u1) / 2, (best.z0 + best.z1) / 2)
+    for ((id, rs) in v.cables.withIndex().filter { !it.value.behind && !it.value.stub && (mine == null || it.value.id in mine) }.groupBy { it.value.id }) {
+        val (bi, best) = rs.maxBy { it.value.len }
+        val step = WallView.laneStep(lanes[bi]) * 6f * dp
+        // tags of cables side by side staggered along the run, so they do not cover each other
+        val t = (0.5 + WallView.laneStep(lanes[bi]) * 0.22).coerceIn(0.1, 0.9)
+        val mid = fr.at(best.u0 + (best.u1 - best.u0) * t, best.z0 + (best.z1 - best.z0) * t) + (if (abs(best.z1 - best.z0) < 1) Offset(0f, step) else Offset(step, 0f))
         plate(tm, tags[id] ?: "?", mid, st, colorOf(id))
     }
 }
