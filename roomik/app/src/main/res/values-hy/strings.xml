@@ -493,7 +493,7 @@
     <string name="wv_along">Ձախ եզրից՝ %1$s սմ</string>
     <string name="wv_hint">Քաշեք սարքը վեր կամ վար՝ բարձրությունը փոխելու համար, կամ կողք՝ պատի երկայնքով տեղափոխելու։ Մալուխները հետևում են։</string>
     <string name="wv_empty">Պատի այս կողմում ոչինչ չկա։</string>
-    <string name="wv_legend">Կետագիծ և գունատ՝ պատի մյուս կողմում · ◉ մալուխը կամ խողովակը գնում է սենյակ</string>
+    <string name="wv_legend">Ցույց է տրված միայն պատի այս կողմը · ◉ մալուխը կամ խողովակը գնում է սենյակ կամ պատի միջով · սեղմեք մալուխին՝ լարերը տեսնելու համար</string>
     <string name="pdf_schema">Պահել էլեկտրական սխեման (PDF)</string>
     <string name="schema_title">Էլեկտրական սխեմա</string>
     <string name="schema_wall">Պատ %1$s · տեսքը՝ %2$s · %3$s մ</string>

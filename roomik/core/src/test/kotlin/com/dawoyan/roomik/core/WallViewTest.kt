@@ -39,7 +39,7 @@ class WallViewTest {
         assertTrue(WallView.hasAnything(v))
         // from outside the same things are behind
         val out = WallView.build(p, WallView.face(p, w.id, -side)!!)
-        assertTrue(out.devices.all { it.behind })
+        assertTrue(out.devices.isEmpty())
         assertTrue(!WallView.hasAnything(out))
     }
 
@@ -105,5 +105,18 @@ class WallViewTest {
         // the board's two drops overlap too
         val drops = v.cables.withIndex().filter { !it.value.stub && !it.value.behind && kotlin.math.abs(it.value.u0 - it.value.u1) < 1 && it.value.u0 < 1000 }
         assertEquals(2, drops.map { lanes[it.index] }.toSet().size)
+    }
+
+    @Test fun aWallEndingOnTheFaceSplitsIt() {
+        // a long wall, and a short one ending on its face (not at a shared corner)
+        var p = PlanOps.addWall(empty, 0, 0, 0, 6000, 200)
+        p = PlanOps.addWall(p, 100, 3000, 2000, 3000, 200)
+        val long = p.walls.first { w -> p.node(w.a)!!.x == 0 && p.node(w.b)!!.x == 0 }
+        val f = WallView.faceOf(p, p.walls.filter { w -> p.node(w.a)!!.x == 0 && p.node(w.b)!!.x == 0 }.map { it.id }, P(1.0, 0.0))!!
+        val pieces = WallView.split(p, f)
+        assertEquals(2, pieces.size, "split at the short wall")
+        assertTrue(pieces.all { it.length in 2500.0..3100.0 }, pieces.map { it.length }.toString())
+        // from the other side nothing meets it: one face
+        assertEquals(1, WallView.split(p, WallView.faceOf(p, listOf(long.id), P(-1.0, 0.0))!!).size)
     }
 }

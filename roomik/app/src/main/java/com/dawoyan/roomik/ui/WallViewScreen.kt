@@ -79,7 +79,7 @@ fun faceSideName(plan: Plan, f: WallView.Face): String {
  * down (its height), or along the wall; the cables follow.
  */
 @Composable
-fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.core.P, onDismiss: () -> Unit) {
+fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.core.P, at: com.dawoyan.roomik.core.P, onDismiss: () -> Unit) {
     var side by remember(walls) { mutableStateOf(n0) }
     var picked by remember(walls) { mutableStateOf<Int?>(null) }
     /** A cable tapped: drawn opened up into its wires (L, N, PE). */
@@ -89,7 +89,7 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
     var pan by remember(walls, side) { mutableStateOf(Offset.Zero) }
     val plan = vm.plan ?: return
     val root = vm.root ?: return
-    val face = WallView.faceOf(plan, walls, side) ?: run { onDismiss(); return }
+    val face = WallView.pieceAt(plan, walls, side, at) ?: run { onDismiss(); return }
     val view = remember(plan, side) { WallView.build(plan, face) }
     val tags = remember(root, vm.floor) { CableTags.of(root, vm.floor) }
     val tm = rememberTextMeasurer()
@@ -114,7 +114,7 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                         val down = awaitFirstDown()
                         // the latest plan and face: the gesture handler lives on while the plan changes under it
                         val plan = vm.plan ?: return@awaitEachGesture
-                        val face = WallView.faceOf(plan, walls, side) ?: return@awaitEachGesture
+                        val face = WallView.pieceAt(plan, walls, side, at) ?: return@awaitEachGesture
                         val view = WallView.build(plan, face)
                         val w = size.width.toFloat(); val h = size.height.toFloat()
                         val fr = frame(w, h, face, density, zoom, pan)

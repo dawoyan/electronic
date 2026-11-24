@@ -67,6 +67,35 @@ object WallView {
         return Face(ws.map { it.id }, c0 + r * u0, r, n, u1 - u0, ws.maxOf { plan.heightOf(it) }, ws.maxOf { it.thickness })
     }
 
+    /**
+     * [f] cut where other walls meet it from the viewer's side (ending on its face, or at a corner of it): one face per
+     * stretch between them, as a person standing there sees it.
+     */
+    fun split(plan: Plan, f: Face): List<Face> {
+        val m = f.thickness / 2.0
+        val cuts = ArrayList<Pair<Double, Double>>()
+        for (w in plan.walls) if (w.id !in f.walls) {
+            val a = plan.pos(w.a) ?: continue; val b = plan.pos(w.b) ?: continue
+            for ((e, o) in listOf(a to b, b to a)) {
+                val se = f.s(e); val u = f.u(e)
+                if (se in -5.0..(m + 60) && f.s(o) > se + 100 && u > 50 && u < f.length - 50) cuts += (u - w.thickness / 2.0) to (u + w.thickness / 2.0)
+            }
+        }
+        if (cuts.isEmpty()) return listOf(f)
+        val out = ArrayList<Face>()
+        var start = 0.0
+        fun piece(a: Double, b: Double) { if (b - a > 150) out += Face(f.walls, f.at(a), f.right, f.toViewer, b - a, f.height, f.thickness) }
+        for ((c0, c1) in cuts.sortedBy { it.first }) { piece(start, c0); start = maxOf(start, c1) }
+        piece(start, f.length)
+        return out.ifEmpty { listOf(f) }
+    }
+
+    /** The stretch of walls [walls] seen from [toViewer] that [at] (plan mm) is in front of. */
+    fun pieceAt(plan: Plan, walls: List<Int>, toViewer: P, at: P): Face? {
+        val f = faceOf(plan, walls, toViewer) ?: return null
+        return split(plan, f).minByOrNull { p -> val u = p.u(at); if (u < 0) -u else if (u > p.length) u - p.length else 0.0 }
+    }
+
     /** One face per straight run: faces of walls in one line, facing the same way and touching, joined. */
     fun merge(plan: Plan, sides: List<Pair<Int, P>>): List<Face> {
         class S(val wall: Int, val n: P, val u0: Double, val u1: Double, val off: Double)
@@ -81,10 +110,10 @@ object WallView {
         for (g in groups.values) {
             var chain = ArrayList<S>()
             for (x in g.sortedBy { it.u0 }) {
-                if (chain.isNotEmpty() && (x.u0 > chain.maxOf { it.u1 } + 50 || blocked(plan, chain.last().wall, x.wall, x.n))) { faceOf(plan, chain.map { it.wall }, chain[0].n)?.let { out += it }; chain = ArrayList() }
+                if (chain.isNotEmpty() && (x.u0 > chain.maxOf { it.u1 } + 50 || blocked(plan, chain.last().wall, x.wall, x.n))) { faceOf(plan, chain.map { it.wall }, chain[0].n)?.let { out += split(plan, it) }; chain = ArrayList() }
                 chain += x
             }
-            if (chain.isNotEmpty()) faceOf(plan, chain.map { it.wall }, chain[0].n)?.let { out += it }
+            if (chain.isNotEmpty()) faceOf(plan, chain.map { it.wall }, chain[0].n)?.let { out += split(plan, it) }
         }
         return out
     }
@@ -149,7 +178,6 @@ object WallView {
             val (x0, h0, y0) = pts[k - 1]; val (x1, h1, y1) = pts[k]
             val p0 = P(x0, y0); val p1 = P(x1, y1)
             clip(f, p0, h0, p1, h1, -5.0, m + BAND)?.let { out += Run(id, it.u0, it.z0, it.u1, it.z1, false) }
-            clip(f, p0, h0, p1, h1, -m - BAND, -5.0)?.let { out += Run(id, it.u0, it.z0, it.u1, it.z1, true) }
         }
         // a piece that only crosses the band next to a real one on the wall is not needed as a dot
         return out.filter { r -> !r.stub || out.none { o -> o !== r && !o.stub && o.behind == r.behind && near(o, r) } }
@@ -168,7 +196,8 @@ object WallView {
                 val s = f.s(c); val u = f.u(c)
                 if (s in -5.0..(m + BAND) && u in 0.0..f.length) devs += Dev(p, u, Cables.end(plan, p).second.toDouble(), false, true)
             } else if (segs.any { (a, b) -> Geo.distToSegment(c, a, b) <= 5 }) {
-                devs += Dev(p, f.u(c).coerceIn(0.0, f.length), p.height.toDouble(), dot(P(p.nx, p.ny), f.toViewer) < 0, false)
+                // only what is on this side: the other side's sockets are not seen through the wall
+                if (dot(P(p.nx, p.ny), f.toViewer) >= 0 && f.u(c) in -50.0..(f.length + 50)) devs += Dev(p, f.u(c), p.height.toDouble(), false, false)
             }
         }
         val cables = plan.routes.flatMap { r -> Cables.path(plan, r)?.let { pieces(f, r.id, it) }.orEmpty() }

@@ -306,7 +306,7 @@ class EditorState {
     /** A wall tapped in Electrics or Systems: arrows on both its sides open it seen from that side. */
     var look by mutableStateOf<List<com.dawoyan.roomik.core.WallView.Face>?>(null)
     /** The wall open seen straight on (its id and side, +1 / -1), with what is on it and how the cables go. */
-    var wallView by mutableStateOf<Pair<List<Int>, P>?>(null)
+    var wallView by mutableStateOf<Triple<List<Int>, P, P>?>(null)
     /** The rectangle being drawn (plan mm). */
     var box by mutableStateOf<Pair<P, P>?>(null)
     /** Pick pillars by rectangle (else wall corners). */
@@ -745,7 +745,7 @@ fun EditorScreen(vm: AppViewModel) {
             SelectionPanel(vm, ed, plan, rooms)
         }
     }
-    ed.wallView?.let { (ws, n) -> WallViewDialog(vm, ws, n) { ed.wallView = null } }
+    ed.wallView?.let { (ws, n, at) -> WallViewDialog(vm, ws, n, at) { ed.wallView = null } }
 }
 
 @Composable
@@ -1379,7 +1379,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             ed.gatePlacing = null; ed.gateMoving = false
                         }
                         // an arrow by the wall tapped: that side of it opens, seen straight on
-                        lookHit != null -> ed.wallView = lookHit.walls to lookHit.toViewer
+                        lookHit != null -> ed.wallView = Triple(lookHit.walls, lookHit.toViewer, lookHit.at(lookHit.length / 2))
                         // a gate of the fence picked is picked by tapping it
                         gateHit != null -> ed.gateIndex = gateHit
                         // the L / R arrow of the wall picked: choose the stone for that side
