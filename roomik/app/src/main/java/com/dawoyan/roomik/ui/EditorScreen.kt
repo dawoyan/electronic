@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Chair
@@ -2747,9 +2748,14 @@ private fun DrawScope.grid(ed: EditorState) {
 /** Text centred on [center], on a rounded plate when [plate] is given. */
 private fun DrawScope.label(tm: TextMeasurer, text: String, center: Offset, style: TextStyle, plate: Color?) {
     val l = tm.measure(text, style)
-    val tl = Offset(center.x - l.size.width / 2f, center.y - l.size.height / 2f)
+    val px = 5.dp.toPx(); val py = 2.dp.toPx()
+    var tl = Offset(center.x - l.size.width / 2f, center.y - l.size.height / 2f)
+    // a label partly off the screen's edge is pushed back in whole, so its text is not cut (one wholly off stays off)
+    val w = l.size.width.toFloat(); val h = l.size.height.toFloat()
+    if (tl.x + w > 0 && tl.x < size.width && tl.y + h > 0 && tl.y < size.height) {
+        tl = Offset(tl.x.coerceIn(px, maxOf(px, size.width - w - px)), tl.y.coerceIn(py, maxOf(py, size.height - h - py)))
+    }
     if (plate != null) {
-        val px = 5.dp.toPx(); val py = 2.dp.toPx()
         drawRoundRect(plate, Offset(tl.x - px, tl.y - py), Size(l.size.width + 2 * px, l.size.height + 2 * py), CornerRadius(4.dp.toPx()))
     }
     drawText(l, topLeft = tl)
@@ -3541,6 +3547,9 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     IconButton(onClick = { editRoom = true }) { Icon(Icons.Default.Edit, stringResource(R.string.edit)) }
                 }
                 point != null -> {
+                  // two rows: the device and its settings (and delete) on top, where it is fed from below
+                  Column(Modifier.weight(1f)) {
+                   Row(verticalAlignment = Alignment.CenterVertically) {
                     val pointTitle = if (point.kind == PointKind.BOARD) {
                         val root = vm.root ?: plan
                         val own = Boards.all(root).firstOrNull { it.floor == vm.floor && it.point.id == point.id } ?: Boards.Ref(vm.floor, point, 0)
@@ -3658,6 +3667,14 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                             }
                         }, label = { Text("⇄ " + stringResource(if (point.pairId != null) R.string.two_way_on else R.string.two_way)) }, modifier = Modifier.padding(start = 6.dp))
                     }
+                    IconButton(onClick = {
+                        val branches = plan.routes.count { it.from == point.id || it.to == point.id }
+                        DebugLog.add("electric: deleting ${point.kind} #${point.id}, attached cables=$branches; preserving downstream feed")
+                        ed.sel = null; vm.commit(PlanOps.deletePoint(plan, point.id))
+                    }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
+                
+                   }
+                   Row(Modifier.hScroll(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (point.kind != PointKind.BOARD && point.kind != PointKind.RISER && point.kind != PointKind.JUNCTION) {
                         // with several boards: which one feeds this point
                         val root = vm.root ?: plan
@@ -3666,9 +3683,9 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                             val ru = lang == "ru"
                             val feeds = Boards.of(root, boards, vm.floor, point)
                             val auto = stringResource(R.string.board_auto)
-                            ChipMenu("⚡" + (feeds?.let { Boards.name(it, ru) } ?: "?").let { if (it.length > 9) it.take(8) + "…" else it },
+                            ChipMenu("⚡ " + (feeds?.let { Boards.name(it, ru) } ?: "?"),
                                 listOf("⚡ $auto" + (if (point.board == null) " ✓" else "")) + boards.map { "⚡ " + Boards.name(it, ru) + if (point.board == it.key) " ✓" else "" },
-                                Modifier.widthIn(max = 130.dp)) { i ->
+                                Modifier.widthIn(max = 220.dp)) { i ->
                                 val np = PlanOps.updatePoint(plan, point.copy(board = if (i == 0) null else boards[i - 1].key))
                                 // Make the new board choice visible to the router, not only to this floor panel.
                                 val rootWithChoice = (vm.root ?: plan).withFloor(vm.floor, np)
@@ -3682,18 +3699,17 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     // ⇠ Source: tap the board, junction box or device that feeds this one; the cable is laid along the walls
                     if (point.kind != PointKind.BOARD && point.kind != PointKind.RISER) {
                         val hint = stringResource(R.string.pick_source_hint)
-                        FilterChip(ed.sourcePickFrom == point.id, onClick = {
-                            if (ed.sourcePickFrom == point.id) ed.sourcePickFrom = null
+                        // a narrow button, lit while waiting for the source to be tapped, so the row keeps room for the rest
+                        androidx.compose.material3.FilledTonalIconToggleButton(checked = ed.sourcePickFrom == point.id, onCheckedChange = { on ->
+                            if (!on) ed.sourcePickFrom = null
                             else { ed.sourcePickFrom = point.id; ed.sourcePickTo = null; ed.toastText = hint }
-                        }, label = { Text("⇠ " + stringResource(R.string.pick_source)) })
+                        }) { Icon(Icons.AutoMirrored.Filled.Input, stringResource(R.string.pick_source)) }
                     }
                     if (Circuits.kindOf(point.kind) != null && Circuits.toBoard(plan, point.id).isEmpty())
                         IconButton(onClick = { joinToBoard(listOf(point.id)) }) { Icon(Icons.Default.Bolt, stringResource(R.string.join_board)) }
-                    IconButton(onClick = {
-                        val branches = plan.routes.count { it.from == point.id || it.to == point.id }
-                        DebugLog.add("electric: deleting ${point.kind} #${point.id}, attached cables=$branches; preserving downstream feed")
-                        ed.sel = null; vm.commit(PlanOps.deletePoint(plan, point.id))
-                    }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
+
+                   }
+                  }
                 }
                 (ed.tool == Tool.FENCE || ed.tool == Tool.ROAD) && ed.pipePts.isNotEmpty() -> {
                     Text(stringResource(R.string.hint_pipe_2), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)

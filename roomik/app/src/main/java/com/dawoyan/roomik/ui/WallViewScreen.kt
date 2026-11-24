@@ -103,15 +103,18 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
             Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.wv_title, num(face.length / 1000, 2)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.wv_from, from), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.wv_title, num(face.length / 1000, 2)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(stringResource(R.string.wv_from, from), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     if (zoom != 1f || pan != Offset.Zero) TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("⤢", fontSize = 20.sp) }
                     // cable labels on the wall shown or hidden (kept for the next wall)
                     androidx.compose.material3.FilledTonalIconToggleButton(checked = wallLabels.value, onCheckedChange = { wallLabels.value = it }) {
                         Text("🏷", fontSize = 18.sp, modifier = Modifier.alpha(if (wallLabels.value) 1f else 0.4f))
                     }
-                    OutlinedButton(onClick = { side = side * -1.0; picked = null }) { Text(stringResource(R.string.wv_other_side)) }
+                    OutlinedButton(onClick = { side = side * -1.0; picked = null }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) {
+                        Text(stringResource(R.string.wv_other_side), maxLines = 1) }
                     TextButton(onClick = onDismiss) { Text("✕", fontSize = 20.sp) }
                 }
                 Canvas(Modifier.fillMaxWidth().weight(1f).background(Color(0xFFF7F5F0)).clipToBounds().pointerInput(side) {
