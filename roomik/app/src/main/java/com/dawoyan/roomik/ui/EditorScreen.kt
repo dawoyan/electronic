@@ -1534,7 +1534,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             // only, so an ordinary tap cannot accidentally put a cable into edit mode.
                             val longPress = System.currentTimeMillis() - pressedAt >= 500
                             // a held tap, or a tap on the cable already picked, puts it into Edit: its turns can be dragged
-                            ed.editRouteId = if (longPress || ed.sel == h) h.id else null
+                            // picked = editable: its handles show at once (only a drag on a handle changes it)
+                            ed.editRouteId = h.id
                             ed.sel = h; ed.linking = null
                             DebugLog.add("electric: cable #${h.id} ${if (longPress) "long-press edit" else if (ed.editRouteId == h.id) "editing" else "selected"}")
                         }
@@ -1621,7 +1622,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 }
                             } else { ed.lastTap = now to start; ed.selBeforeTap = ed.sel }
                             // a cable tapped again once picked: into Edit, its turns can be dragged (a new one: just picked)
-                            if (h is Sel.RouteSel) ed.editRouteId = if (ed.sel == h) h.id else null
+                            if (h is Sel.RouteSel) ed.editRouteId = h.id
                             ed.sel = h; ed.linking = null
                             // nothing else there in Electrics or Systems: a tap in a room shows an arrow to each of its walls,
                             // outside the house an arrow to each outside wall; an arrow opens that wall seen straight on
@@ -2167,11 +2168,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         val switchLamps = selectedSwitch?.let { sw -> plan.points.filter { it.kind == PointKind.LAMP && (it.switchId == sw.id || it.switchId == pairedSwitchId) } }.orEmpty()
         val focusRouteIds: Set<Int>? = when (sel) {
             // A lamp is controlled by its switch, so show only that physical lamp → switch run, never its board feed.
-            is Sel.PointSel -> selectedPoint?.takeIf { it.kind == PointKind.LAMP }?.let { lamp -> (lamp.sourceId ?: lamp.switchId)?.let { source -> Circuits.path(plan, sel.id, source).map { it.id }.toSet() } }
+            is Sel.PointSel -> (selectedPoint?.takeIf { it.kind == PointKind.LAMP }?.let { lamp -> (lamp.sourceId ?: lamp.switchId)?.let { source -> Circuits.path(plan, sel.id, source).map { it.id }.toSet() } }
                 ?: selectedSwitch?.let { sw ->
                     (Circuits.toBoard(plan, sw.id) + switchLamps.flatMap { lamp -> Circuits.path(plan, lamp.id, sw.id) }).map { it.id }.toSet()
                 }
                 ?: Circuits.toBoard(plan, sel.id).map { it.id }.toSet()
+            )?.let { path ->
+                // and every cable to or from the device itself (going on to the next socket, to its lamps…)
+                path + plan.routes.filter { it.from == sel.id || it.to == sel.id }.map { it.id }
+            }
             // A picked cable intentionally shows its complete line, so its connected devices are clear.
             is Sel.RouteSel -> Circuits.lineOf(plan, sel.id).map { it.id }.toSet()
             else -> null
