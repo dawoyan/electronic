@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
  */
 object WallView {
     /** How far from the wall's face a cable or pipe still counts as running on it, mm. */
-    const val BAND = 300.0
+    const val BAND = 500.0
 
     /**
      * Wall [wallId] seen from its [side] (+1: the side its left normal points to, looking from corner a to b; -1: the

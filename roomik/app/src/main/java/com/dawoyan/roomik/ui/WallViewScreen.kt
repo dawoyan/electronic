@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -77,6 +78,9 @@ fun faceSideName(plan: Plan, f: WallView.Face): String {
 fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> Unit) {
     var side by remember(wallId) { mutableStateOf(side0) }
     var picked by remember(wallId) { mutableStateOf<Int?>(null) }
+    // two fingers zoom (pinch) and move the view; one finger on empty space moves it too
+    var zoom by remember(wallId, side) { mutableStateOf(1f) }
+    var pan by remember(wallId, side) { mutableStateOf(Offset.Zero) }
     val plan = vm.plan ?: return
     val root = vm.root ?: return
     val face = WallView.face(plan, wallId, side) ?: run { onDismiss(); return }
@@ -94,34 +98,57 @@ fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> U
                         Text(stringResource(R.string.wv_title, num(face.length / 1000, 2)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(stringResource(R.string.wv_from, from), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (zoom != 1f || pan != Offset.Zero) TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("⤢", fontSize = 20.sp) }
                     OutlinedButton(onClick = { side = -side; picked = null }) { Text(stringResource(R.string.wv_other_side)) }
                     TextButton(onClick = onDismiss) { Text("✕", fontSize = 20.sp) }
                 }
-                Canvas(Modifier.fillMaxWidth().weight(1f).background(Color(0xFFF7F5F0)).pointerInput(side) {
+                Canvas(Modifier.fillMaxWidth().weight(1f).background(Color(0xFFF7F5F0)).clipToBounds().pointerInput(side) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         // the latest plan and face: the gesture handler lives on while the plan changes under it
                         val plan = vm.plan ?: return@awaitEachGesture
                         val face = WallView.face(plan, wallId, side) ?: return@awaitEachGesture
                         val view = WallView.build(plan, face)
-                        val fr = frame(size.width.toFloat(), size.height.toFloat(), face, density)
+                        val w = size.width.toFloat(); val h = size.height.toFloat()
+                        val fr = frame(w, h, face, density, zoom, pan)
                         // the device nearest the finger, on this face (those behind the wall are not moved from here)
                         val hitR = 30.dp.toPx()
                         val hit = view.devices.filter { !it.behind && !it.free }.minByOrNull { (fr.at(it.u, it.z) - down.position).getDistance() }
                             ?.takeIf { (fr.at(it.u, it.z) - down.position).getDistance() <= hitR }
-                        picked = hit?.point?.id
-                        if (hit == null) return@awaitEachGesture
+                        if (hit != null) picked = hit.point.id
                         val before = plan
                         var axis = 0 // 0 not yet, 1 up/down, 2 along
                         var total = Offset.Zero
                         var after = before
+                        var multi = false
+                        var moved = false
                         while (true) {
                             val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull() ?: break
-                            if (!ch.pressed) break
-                            total += ch.positionChange()
+                            val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (pressed.size >= 2) {
+                                // pinch: zoom round the fingers' middle, and follow it
+                                multi = true
+                                val c = Offset(pressed.map { it.position.x }.average().toFloat(), pressed.map { it.position.y }.average().toFloat())
+                                val c0 = Offset(pressed.map { it.previousPosition.x }.average().toFloat(), pressed.map { it.previousPosition.y }.average().toFloat())
+                                val d = pressed.map { (it.position - c).getDistance() }.average().toFloat()
+                                val d0 = pressed.map { (it.previousPosition - c0).getDistance() }.average().toFloat()
+                                val z1 = (zoom * (if (d0 > 1f) d / d0 else 1f)).coerceIn(1f, 10f)
+                                val mid = Offset(w / 2, h / 2)
+                                val b = mid + (c0 - mid - pan) / zoom
+                                pan = c - mid - (b - mid) * z1
+                                zoom = z1
+                                pressed.forEach { it.consume() }
+                                continue
+                            }
+                            if (multi) continue
+                            val ch = pressed.first()
+                            val delta = ch.positionChange()
+                            total += delta
                             ch.consume()
-                            if (axis == 0 && total.getDistance() > viewConfiguration.touchSlop) axis = if (abs(total.y) >= abs(total.x)) 1 else 2
+                            if (total.getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (hit == null) { if (moved) pan += delta; continue }
+                            if (axis == 0 && moved) axis = if (abs(total.y) >= abs(total.x)) 1 else 2
                             if (axis == 1) {
                                 val z = ((hit.z - total.y / fr.k) / 10.0).roundToInt() * 10
                                 after = WallView.setHeight(before, face, hit.point.id, z)
@@ -132,10 +159,11 @@ fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> U
                                 vm.preview(after)
                             }
                         }
+                        if (hit == null && !moved && !multi) picked = null
                         if (after !== before) vm.commit(after, before, tidy = false)
                     }
                 }) {
-                    val fr = frame(size.width, size.height, face, density)
+                    val fr = frame(size.width, size.height, face, density, zoom, pan)
                     drawWallView(this, plan, fr, view, tags, picked, accent, tm)
                 }
                 // the picked device: its height and place, in steps of 5 cm
@@ -190,12 +218,13 @@ class WallFrame(val k: Float, val x0: Float, val y0: Float) {
     fun at(u: Double, z: Double) = Offset(x0 + (u * k).toFloat(), y0 - (z * k).toFloat())
 }
 
-private fun frame(w: Float, h: Float, f: WallView.Face, density: Float): WallFrame {
+private fun frame(w: Float, h: Float, f: WallView.Face, density: Float, zoom: Float = 1f, pan: Offset = Offset.Zero): WallFrame {
     val m = 44f * density
     val k = minOf((w - 2 * m) / f.length.toFloat(), (h - 2 * m) / f.height.toFloat())
     val x0 = (w - f.length.toFloat() * k) / 2
     val y0 = h - (h - f.height * k) / 2
-    return WallFrame(k, x0, y0)
+    // zoomed round the middle of the view, then moved
+    return WallFrame(k * zoom, w / 2 + (x0 - w / 2) * zoom + pan.x, h / 2 + (y0 - h / 2) * zoom + pan.y)
 }
 
 private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.View, tags: Map<Int, String>, picked: Int?, accent: Color,
@@ -233,9 +262,14 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
         val col = if (r.behind) c.copy(alpha = 0.3f) else c
         if (r.stub) {
             // where it goes off into the room (or through the wall)
-            drawCircle(col, 4.5f * dp, a, style = Stroke(2f * dp))
-            drawCircle(col, 1.8f * dp, a)
-        } else drawLine(col, a, b, width, pathEffect = if (r.behind) dash else null)
+            drawCircle(Color.White, 7f * dp, a)
+            drawCircle(col, 6f * dp, a, style = Stroke(2.5f * dp))
+            drawCircle(col, 2.5f * dp, a)
+        } else {
+            // a white edge so a cable stands out on the wall
+            if (!r.behind) drawLine(Color.White, a, b, width + 3f * dp, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(col, a, b, width, cap = androidx.compose.ui.graphics.StrokeCap.Round, pathEffect = if (r.behind) dash else null)
+        }
     }
     val pipes = plan.pipes.associateBy { it.id }
     for (r in v.pipes) {
@@ -244,7 +278,7 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     }
     val routes = plan.routes.associateBy { it.id }
     fun colorOf(id: Int) = routes[id]?.let { cableColor(it) } ?: Color(0xFFD0342C)
-    for (r in v.cables) run(r, colorOf(r.id), 3f * dp)
+    for (r in v.cables) run(r, colorOf(r.id), 4f * dp)
     // devices
     for (d in v.devices) {
         val o = fr.at(d.u, d.z)
