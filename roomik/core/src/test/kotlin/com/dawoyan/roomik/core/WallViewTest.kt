@@ -119,4 +119,19 @@ class WallViewTest {
         // from the other side nothing meets it: one face
         assertEquals(1, WallView.split(p, WallView.faceOf(p, listOf(long.id), P(-1.0, 0.0))!!).size)
     }
+
+    @Test fun aFarAwayPointDoesNotSendCablesOutAndBack() {
+        var p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
+        p = PlanOps.addPoint(p, PointKind.BOARD, P(3950.0, 500.0), 500.0)!!
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(50.0, 2500.0), 500.0)!!
+        // something left 150 m away on the plan
+        p = p.copy(points = p.points + ElPoint(99, PointKind.LAMP, 150000, 150000))
+        val s = p.points.first { it.kind == PointKind.SOCKET }
+        val (after, laid) = Autoroute.join(p, listOf(s.id), RouteLevel.FLOOR)
+        assertEquals(1, laid)
+        val r = after.routes.single()
+        val len = Cables.planLength(after, r)
+        assertTrue(len < 10000, "cable is ${len} mm on the plan")
+        assertTrue(Cables.plan(after, r)!!.all { it.x in -1500.0..5500.0 && it.y in -1500.0..4500.0 })
+    }
 }

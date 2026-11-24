@@ -46,9 +46,19 @@ object Autoroute {
         fun cell(p: P): Int = ((p.x - x0) / STEP).roundToInt().coerceIn(0, nx - 1) + ((p.y - y0) / STEP).roundToInt().coerceIn(0, ny - 1) * nx
     }
 
-    fun grid(plan: Plan): Grid {
-        val xs = plan.nodes.map { it.x.toDouble() } + plan.points.map { it.x.toDouble() }
-        val ys = plan.nodes.map { it.y.toDouble() } + plan.points.map { it.y.toDouble() }
+    /** How far round its two ends a cable's grid reaches, mm: room enough to go round walls, no more. */
+    const val AROUND = 6000.0
+
+    /**
+     * The floor as a grid for routing. With [around] (a cable's two ends) only the part round them, [AROUND] wider on
+     * every side: something far off on the plan (a stray point, a huge area) must not stretch the grid past its limit
+     * and squash the ends onto its edge, sending cables far out and back.
+     */
+    fun grid(plan: Plan, around: Pair<P, P>? = null, rooms0: List<Room>? = null): Grid {
+        val xs = around?.let { (a, b) -> listOf(a.x - AROUND, b.x - AROUND, a.x + AROUND, b.x + AROUND) }
+            ?: (plan.nodes.map { it.x.toDouble() } + plan.points.map { it.x.toDouble() })
+        val ys = around?.let { (a, b) -> listOf(a.y - AROUND, b.y - AROUND, a.y + AROUND, b.y + AROUND) }
+            ?: (plan.nodes.map { it.y.toDouble() } + plan.points.map { it.y.toDouble() })
         if (xs.isEmpty()) return Grid(0.0, 0.0, 1, 1)
         val x0 = floor((xs.min() - 1000) / STEP) * STEP; val y0 = floor((ys.min() - 1000) / STEP) * STEP
         val nx = (((xs.max() + 1000 - x0) / STEP).toInt() + 1).coerceAtMost(800)
@@ -83,7 +93,7 @@ object Autoroute {
         }
         // a door through one wall stays open where another wall's end runs into it
         for (k in 0 until nx * ny) g.inWall[k] = inWall[k] && !open[k]
-        val rooms = Rooms.detect(plan).map { it.polygon }
+        val rooms = (rooms0 ?: Rooms.detect(plan)).map { it.polygon }
         if (rooms.isNotEmpty()) for (j in 0 until ny) for (i in 0 until nx) {
             val c = g.at(i, j); g.outside[i + j * nx] = rooms.none { Geo.inside(c, it) }
         }
@@ -294,7 +304,6 @@ object Autoroute {
      */
     fun join(plan: Plan, ids: Collection<Int>, powerLevel: RouteLevel, root: Plan? = null, floor: Int = 0): Pair<Plan, Int> {
         var p = plan
-        val g = grid(plan)
         val rooms = Rooms.detect(plan)
         var laid = 0
         fun connected(id: Int) = Circuits.toBoard(p, id).isNotEmpty()
@@ -309,6 +318,8 @@ object Autoroute {
         fun lay(u: ElPoint, v: ElPoint, level: RouteLevel, followExisting: Boolean = true) {
             val a = Cables.end(p, u).first; val b = Cables.end(p, v).first
             val others = if (followExisting) p.routes.mapNotNull { Cables.plan(p, it) } else emptyList()
+            // a grid round this cable's ends only
+            val g = grid(plan, a to b, rooms)
             val via = Lines.follow(listOf(a) + route(g, a, b, Cables.normal(p, u), Cables.normal(p, v), Circuits.kindOf(u) != Circuits.Kind.LIGHT && Circuits.kindOf(v) != Circuits.Kind.LIGHT,
                 u.kind == PointKind.BOARD, v.kind == PointKind.BOARD) + b, others, 150.0)
                 .drop(1).dropLast(1)
