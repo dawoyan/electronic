@@ -1093,6 +1093,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 val near = Fences.handles(roadLine(r)).withIndex().minByOrNull { (it.value - w0).len }
                                 val pts = r.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                                 roofGrab = when {
+                                    // on one of the corners picked: all the picked corners move together
+                                    r.closed && near != null && near.index < r.points.size && near.index in ed.yardPointIds && ed.yardPointIds.size > 1 &&
+                                        (near.value - w0).len <= nodeR * 1.6 / ed.scale -> PICKED_CORNERS
                                     near != null && (near.value - w0).len <= nodeR * 1.6 / ed.scale -> near.index
                                     (1 until pts.size).any { Geo.distToSegment(w0, pts[it - 1], pts[it]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) } -> -1
                                     else -> null
@@ -1167,7 +1170,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                         // a turn keeps straight with its neighbours when nearly so
                                         val nb = if (grab >= 0 && grab < f.points.size) listOfNotNull(f.points.getOrNull(grab - 1), f.points.getOrNull(grab + 1)).map { P(it.x.toDouble(), it.y.toDouble()) } else emptyList()
                                         vm.preview(PlanOps.updateFence(before, Fences.drag(f, grab, if (nb.isEmpty()) q else align(q, nb), dx, dy))); changed = true }
-                                    is Sel.RoadSel -> before.roads.firstOrNull { it.id == t.id }?.let { r ->
+                                    is Sel.RoadSel -> if (grab == PICKED_CORNERS) before.roads.firstOrNull { it.id == t.id }?.let { r ->
+                                        vm.preview(PlanOps.updateRoad(before, r.copy(points = r.points.mapIndexed { i, p -> if (i in ed.yardPointIds) p.copy(x = p.x + dx, y = p.y + dy) else p }))); changed = true
+                                    } else before.roads.firstOrNull { it.id == t.id }?.let { r ->
                                         val q = snap(before, w).first
                                         val nb = if (grab >= 0 && grab < r.points.size) listOfNotNull(r.points.getOrNull(grab - 1), r.points.getOrNull(grab + 1)).map { P(it.x.toDouble(), it.y.toDouble()) } else emptyList()
                                         vm.preview(PlanOps.updateRoad(before, r.copy(points = Fences.drag(roadLine(r), grab, if (nb.isEmpty()) q else align(q, nb), dx, dy).points))); changed = true }
@@ -1417,14 +1422,17 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                         }
                         ed.tool in setOf(Tool.ROAD, Tool.YARD) && ed.roadArea && ed.pipePts.size >= 3 && (ed.pipePts.first() - w).len <= nodeR * 1.6 / ed.scale -> finishDrawing(vm, ed)
                         (ed.tool == Tool.FENCE || ed.tool in setOf(Tool.ROAD, Tool.YARD)) && ed.pipePts.size >= 2 && (ed.pipePts.last() - w).len <= nodeR * 1.6 / ed.scale -> finishDrawing(vm, ed)
-                        ed.tool == Tool.YARD && ed.pipePts.isEmpty() && (ed.sel as? Sel.RoadSel)?.let { s -> before.roads.firstOrNull { it.id == s.id && it.closed } }?.let { r ->
+                        // a corner of the grass area picked: tapped, it is picked too (or let go), to align several
+                        (ed.tool == Tool.YARD || ed.category == Tool.YARD) && ed.pipePts.isEmpty() && (ed.sel as? Sel.RoadSel)?.let { s -> before.roads.firstOrNull { it.id == s.id && it.closed } }?.let { r ->
                             r.points.indices.minByOrNull { i -> (P(r.points[i].x.toDouble(), r.points[i].y.toDouble()) - w).len }?.takeIf { i -> (P(r.points[i].x.toDouble(), r.points[i].y.toDouble()) - w).len <= nodeR * 1.6 / ed.scale }
                         } != null -> {
                             val r = before.roads.first { it.id == (ed.sel as Sel.RoadSel).id }
                             val i = r.points.indices.minBy { (P(r.points[it].x.toDouble(), r.points[it].y.toDouble()) - w).len }
                             ed.yardPointIds = if (i in ed.yardPointIds) ed.yardPointIds - i else ed.yardPointIds + i
                         }
-                        ed.tool in setOf(Tool.ROAD, Tool.YARD) && (h !is Sel.RoadSel || ed.pipePts.isNotEmpty()) -> {
+                        // a point of a road, or of a grass area being drawn (not while a construction or thing waits to be put)
+                        (ed.tool == Tool.ROAD || (ed.tool == Tool.YARD && ed.roadArea && ed.yardKind == null && ed.itemKind == null && vm.assetToPlace == null)) &&
+                            (h !is Sel.RoadSel || ed.pipePts.isNotEmpty()) -> {
                             var q = snap(before, w).first
                             ed.pipePts.lastOrNull()?.let { q = align(q, listOf(it)) }
                             ed.pipePts = ed.pipePts + q
@@ -1624,6 +1632,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             } else { ed.lastTap = now to start; ed.selBeforeTap = ed.sel }
                             // a cable tapped again once picked: into Edit, its turns can be dragged (a new one: just picked)
                             if (h is Sel.RouteSel) ed.editRouteId = h.id
+                            // corners picked belong to the grass area picked
+                            if (h != ed.sel) ed.yardPointIds = emptySet()
                             ed.sel = h; ed.linking = null
                             // nothing else there in Electrics or Systems: a tap in a room shows an arrow to each of its walls,
                             // outside the house an arrow to each outside wall; an arrow opens that wall seen straight on
@@ -2903,7 +2913,9 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
     ed.yardSetup?.let { k ->
         YardDialog(vm.lastYard[k] ?: Yard.default(k), onDismiss = { ed.yardSetup = null }) { spec ->
             vm.lastYard[k] = spec
+            // a construction to put: grass drawing off, so the next tap places it
             ed.yardSetup = null; ed.yardKind = k; ed.yardSpec = spec; ed.itemKind = null; ed.sel = null
+            ed.roadArea = false; ed.pipePts = emptyList(); vm.assetToPlace = null
             ed.toastText = tapWhere
         }
     }
@@ -3200,8 +3212,10 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                         FilterChip(!outside, onClick = { ed.outdoor = false; ed.yardKind = null }, label = { Text("🛋 " + stringResource(R.string.tool_interior)) })
                         FilterChip(outside, onClick = { ed.outdoor = true; ed.itemKind = null }, label = { Text("🌳 " + stringResource(R.string.yard)) })
                         // Keep the primary Backyard action at the start of the row; it must never be hidden after assets.
-                        if (rowTool == Tool.YARD) FilterChip(false, onClick = {
-                            finishDrawing(vm, ed); ed.roadArea = true; ed.surface = Surface.GRASS; ed.yardKind = null; ed.itemKind = null
+                        if (rowTool == Tool.YARD) FilterChip(ed.tool == Tool.YARD && ed.roadArea, onClick = {
+                            finishDrawing(vm, ed)
+                            if (ed.tool == Tool.YARD && ed.roadArea) { ed.roadArea = false; return@FilterChip }
+                            ed.roadArea = true; ed.surface = Surface.GRASS; ed.yardKind = null; ed.itemKind = null; vm.assetToPlace = null; ed.sel = null
                             DebugLog.add("Backyard draw mode: grass polygon on SITE")
                         }, label = { Text("✏ " + stringResource(R.string.draw_grass_area)) })
                         Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant))
@@ -3220,12 +3234,8 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                                 kinds.map { yardIcon(it) + " " + yardName(it) + if (ed.yardKind == it) " ✓" else "" },
                             ) { i -> ed.yardSetup = kinds[i] }
                             yardMenu("🌿 " + stringResource(R.string.g_greenery), green)
-                            FilterChip(false, onClick = {
-                                finishDrawing(vm, ed)
-                                ed.tool = Tool.YARD; ed.roadArea = true; ed.surface = Surface.GRASS; ed.outdoor = true
-                            }, label = { Text("✏ " + stringResource(R.string.draw_grass_area)) })
                             yardMenu("🏡 " + stringResource(R.string.g_yard_build), built)
-                            for (id in Catalog.outdoor) FilterChip(ed.itemKind == id, onClick = { ed.itemKind = if (ed.itemKind == id) null else id; ed.yardKind = null }, label = { Text((if (id == "car") "🚗 " else "❄ ") + itemName(id)) })
+                            for (id in Catalog.outdoor) FilterChip(ed.itemKind == id, onClick = { ed.itemKind = if (ed.itemKind == id) null else id; ed.yardKind = null; ed.roadArea = false }, label = { Text((if (id == "car") "🚗 " else "❄ ") + itemName(id)) })
                         } else {
                             // the room's usual things in groups, each a short list
                             for (g in Catalog.Group.entries) {
@@ -3841,6 +3851,8 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                         Text(stringResource(if (road.closed) R.string.backyard else R.string.road), style = MaterialTheme.typography.titleSmall)
                         val len = (1 until road.points.size).sumOf { k -> (P(road.points[k].x.toDouble(), road.points[k].y.toDouble()) - P(road.points[k - 1].x.toDouble(), road.points[k - 1].y.toDouble())).len }
                         Text(num(len / 1000, 1) + " " + stringResource(R.string.m) + " · " + num(len * road.width / 1e6, 1) + " " + stringResource(R.string.m2), style = MaterialTheme.typography.bodySmall)
+                        // corners picked (tap them) to align or move together
+                        if (road.closed && ed.yardPointIds.isNotEmpty()) Text("● ×" + ed.yardPointIds.size, style = MaterialTheme.typography.bodySmall, color = Color(0xFF2E7D32))
                     }
                     PropsRow(Modifier) {
                         ChipMenu(surfaceName(road.surface) + " ▾", Surface.entries.map { surfaceName(it) }) { k -> vm.commit(PlanOps.updateRoad(plan, road.copy(surface = Surface.entries[k]))) }
@@ -5011,6 +5023,9 @@ private fun DrawScope.gateSymbol(ed: EditorState, pa: P, pb: P, n: P, kind: Gate
 }
 
 /** A road's centre line as a fence's, to use the fence's handles and dragging for its turns. */
+/** A drag grab meaning "the picked corners of the grass area, all together". */
+private const val PICKED_CORNERS = 100000
+
 private fun roadLine(r: Road) = com.dawoyan.roomik.core.Fence(r.id, FenceKind.PICKET, r.points)
 
 /** The bottom menu a tool belongs to. */
