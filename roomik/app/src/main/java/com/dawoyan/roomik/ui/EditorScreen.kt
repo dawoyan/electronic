@@ -303,6 +303,10 @@ class EditorState {
     var pickWalls by mutableStateOf(false)
     /** A side of the picked wall tapped on the plan (its L / R arrow): its stone is chosen next. */
     var facingSide by mutableStateOf<Facings.Side?>(null)
+    /** A wall tapped in Electrics or Systems: arrows on both its sides open it seen from that side. */
+    var lookWall by mutableStateOf<Int?>(null)
+    /** The wall open seen straight on (its id and side, +1 / -1), with what is on it and how the cables go. */
+    var wallView by mutableStateOf<Pair<Int, Int>?>(null)
     /** The rectangle being drawn (plan mm). */
     var box by mutableStateOf<Pair<P, P>?>(null)
     /** Pick pillars by rectangle (else wall corners). */
@@ -616,6 +620,7 @@ fun EditorScreen(vm: AppViewModel) {
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.fit)) }, leadingIcon = { Icon(Icons.Default.FitScreen, null) }, onClick = { menu = false; ed.fit(plan) })
                             DropdownMenuItem(text = { Text(stringResource(R.string.pdf)) }, onClick = { menu = false; exports.pdf() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.pdf_schema)) }, onClick = { menu = false; exports.schema() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.send_elektronik)) }, onClick = { menu = false; sendPick = true })
                             DropdownMenuItem(text = { Text(stringResource(R.string.export_3d)) }, onClick = { menu = false; exports.obj() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.export_for_ai)) }, onClick = { menu = false; exports.aiPlan() })
@@ -740,11 +745,13 @@ fun EditorScreen(vm: AppViewModel) {
             SelectionPanel(vm, ed, plan, rooms)
         }
     }
+    ed.wallView?.let { (wid, sd) -> WallViewDialog(vm, wid, sd) { ed.wallView = null } }
 }
 
 @Composable
 private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: List<Room>) {
     val shapes = remember(plan) { WallShapes.build(plan) }
+    val cableTags = remember(vm.root, vm.floor) { vm.root?.let { com.dawoyan.roomik.core.CableTags.of(it, vm.floor) }.orEmpty() }
     // another floor drawn faintly underneath (by default the next one towards the ground; View chooses)
     val below = underFloor(vm)?.let { vm.root?.floor(it) }
     val belowShapes = remember(below) { below?.let { WallShapes.build(it) } ?: emptyList() }
@@ -1319,6 +1326,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                         listOf(Facings.Side.LEFT to 1.0, Facings.Side.RIGHT to -1.0).firstOrNull { (_, sg) ->
                             (sideBadge(sh, sg, ed, 26.dp.toPx()).first + (sh.b - sh.a).norm().left() * (sg * 6.dp.toPx() / ed.scale) - w).len * ed.scale < 24.dp.toPx() }?.first
                     }
+                    val lookHit = ed.lookWall?.let { lw -> WallShapes.build(before).firstOrNull { it.wall.id == lw } }?.let { sh ->
+                        listOf(1, -1).firstOrNull { sg -> (lookArrow(sh, sg.toDouble(), ed, 34.dp.toPx()) - w).len * ed.scale < 26.dp.toPx() }
+                    }
                     val gateHit = if (pickedFence != null && onFence != null) Fences.openings(pickedFence).indexOfFirst { (g0, g1) -> onFence.first in g0..g1 }.takeIf { it >= 0 } else null
                     when {
                         // Cross-floor cable: after choosing the destination floor, the next eligible board/box is its
@@ -1369,6 +1379,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             ed.gateIndex = if (ed.gateMoving) gi else gates.size - 1
                             ed.gatePlacing = null; ed.gateMoving = false
                         }
+                        // an arrow by the wall tapped: that side of it opens, seen straight on
+                        lookHit != null -> ed.wallView = ed.lookWall!! to lookHit
                         // a gate of the fence picked is picked by tapping it
                         gateHit != null -> ed.gateIndex = gateHit
                         // the L / R arrow of the wall picked: choose the stone for that side
@@ -1590,6 +1602,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 }
                             } else { ed.lastTap = now to start; ed.selBeforeTap = ed.sel }
                             ed.sel = h; ed.linking = null
+                            // nothing else there in Electrics or Systems: a wall tapped shows its two arrows
+                            ed.lookWall = if (h == null && (ed.scope == Tool.ELECTRIC || ed.scope == Tool.SYSTEMS)) before.walls
+                                .map { it to Geo.distToSegment(w, before.pos(it.a) ?: w, before.pos(it.b) ?: w) }
+                                .filter { (wall, d) -> d <= maxOf(wall.thickness / 2.0, (wallR / ed.scale).toDouble()) }
+                                .minByOrNull { it.second }?.first?.id else null
                             (h as? Sel.PointSel)?.let { hs -> before.points.firstOrNull { it.id == hs.id }?.let { p0 ->
                                 val toBoardIds = Circuits.toBoard(before, p0.id).map { it.id }
                                 when (p0.kind) {
@@ -2144,8 +2161,6 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         // wire sizes: written once for cables of one size joined together, a name always
         val labels = ArrayList<Triple<String, Offset, Color>>()
         val sizeShown = HashMap<String, MutableList<Pair<Set<Int>, Offset>>>()
-        val lineNos = Circuits.numbers(plan)
-        val nosShown = HashSet<Int>()
         for ((ri, rp) in drawn.withIndex().sortedByDescending { (_, rp) -> rp.second.zipWithNext().maxOfOrNull { (a, b) -> (b - a).len } ?: 0.0 }) {
             val (r, dpts) = rp
             val pts = routePlan(plan, r) ?: continue
@@ -2164,9 +2179,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 val repeat = done.any { (c, o) -> c.intersect(comp).any { id -> plan.points.firstOrNull { it.id == id }?.kind.let { it != PointKind.BOARD && it != PointKind.RISER } } || (o - at).getDistance() < 90.dp.toPx() }
                 // the line's number on its board once per line, its name when it has one, the size once per run of one size
                 // numbers and sizes with "Cable sizes", the name with "Cable names" (each can be hidden)
-                val no = lineNos[r.id]?.takeIf { it !in nosShown && vm.labelCables }
-                no?.let { nosShown += it }
-                val parts = listOfNotNull(no?.let { "№$it" }, r.label.takeIf { it.isNotBlank() && vm.labelNames }, size.takeIf { !repeat && vm.labelCables })
+                // each piece's tag (board-line-letter), the same as in the wall view and the printed schema
+                val no = cableTags[r.id]?.takeIf { vm.labelCables }
+                val parts = listOfNotNull(no, r.label.takeIf { it.isNotBlank() && vm.labelNames }, size.takeIf { !repeat && vm.labelCables })
                 if (parts.isNotEmpty()) labels += Triple(parts.joinToString(" · "), at, ink)
                 if (!repeat) done += comp to at
             }
@@ -2391,6 +2406,23 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 drawLine(accent, a, b, strokeWidth = maxOf(200 * ed.scale, 3.dp.toPx()))
                 drawCircle(accent, 5.dp.toPx(), a); drawCircle(accent, 5.dp.toPx(), b)
                 label(tm, cm((q - p).len), Offset(b.x, b.y - 44.dp.toPx()), big, accent)
+            }
+        }
+        // the wall tapped in Electrics or Systems: an arrow on each side looking at it, tap one to open that face
+        if (ed.scope == Tool.ELECTRIC || ed.scope == Tool.SYSTEMS) ed.lookWall?.let { lw -> shapes.firstOrNull { it.wall.id == lw } }?.let { s ->
+            drawPath(Path().apply { s.outline.forEachIndexed { i, q -> val o = ed.toScreen(q); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() },
+                accent.copy(alpha = 0.35f + 0.25f * blink))
+            val d = (s.b - s.a).norm()
+            for (sg in listOf(1.0, -1.0)) {
+                val c = ed.toScreen(lookArrow(s, sg, ed, 34.dp.toPx()))
+                // pointing at the wall: from the viewer's side towards the face
+                val toWall = d.left() * -sg
+                val tip = Offset(c.x + (toWall.x * 11.dp.toPx()).toFloat(), c.y + (toWall.y * 11.dp.toPx()).toFloat())
+                val back = Offset(c.x - (toWall.x * 9.dp.toPx()).toFloat(), c.y - (toWall.y * 9.dp.toPx()).toFloat())
+                val side = Offset((d.x * 10.dp.toPx()).toFloat(), (d.y * 10.dp.toPx()).toFloat())
+                drawCircle(Color.White, 20.dp.toPx(), c)
+                drawCircle(accent, 20.dp.toPx(), c, style = Stroke(2.5.dp.toPx()))
+                drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(back.x + side.x, back.y + side.y); lineTo(back.x - side.x, back.y - side.y); close() }, accent)
             }
         }
     }
@@ -4842,6 +4874,10 @@ private fun FacingChip(f: Facing?, mixed: Boolean = false, onClick: () -> Unit) 
 private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 /** Where the L (sign 1) or R (-1) badge of wall shape [s] is, plan mm, [gapPx] off its face; and the stone on that side. */
+/** Where the arrow looking at side [sign] of wall [s] is drawn: off the middle of that face. */
+private fun lookArrow(s: com.dawoyan.roomik.core.WallShape, sign: Double, ed: EditorState, gapPx: Float): P =
+    s.mid + (s.b - s.a).norm().left() * (sign * (s.wall.thickness / 2.0 + gapPx / ed.scale))
+
 private fun sideBadge(s: com.dawoyan.roomik.core.WallShape, sign: Double, ed: EditorState, gapPx: Float): Pair<P, Facing?> {
     val d = (s.b - s.a).norm()
     val f = if (sign > 0) s.wall.left else s.wall.right

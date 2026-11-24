@@ -171,6 +171,7 @@ fun MaterialsScreen(vm: AppViewModel) {
                 Text(estimate, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             androidx.compose.material3.OutlinedButton(onClick = exports.pdf, modifier = Modifier.padding(vertical = 16.dp)) { Text(stringResource(R.string.pdf)) }
+            androidx.compose.material3.OutlinedButton(onClick = exports.schema, modifier = Modifier.padding(bottom = 16.dp)) { Text(stringResource(R.string.pdf_schema)) }
         }
     }
 }

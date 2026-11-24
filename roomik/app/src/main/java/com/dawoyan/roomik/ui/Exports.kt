@@ -32,7 +32,9 @@ class Exports(val pdf: () -> Unit, val sendToElektronik: () -> Unit, val saveFor
     /** Complete editable plan data, formatted for attaching to an AI design/optimisation request. */
     val aiPlan: () -> Unit,
     /** One board with all its loads, to a project chosen in elektronik (the same board there is replaced). */
-    val sendBoard: (com.dawoyan.roomik.core.Boards.Ref) -> Unit = {})
+    val sendBoard: (com.dawoyan.roomik.core.Boards.Ref) -> Unit = {},
+    /** The electrics schema: the plan with tagged cables, each wall with electrics seen straight on, the cable list. */
+    val schema: () -> Unit = {})
 
 private fun fileName(name: String) = name.replace(Regex("[^\\p{L}\\p{N} _-]"), "_").trim().ifEmpty { "plan" }
 
@@ -45,6 +47,13 @@ fun rememberExports(vm: AppViewModel): Exports {
         val plan = vm.root ?: return@rememberLauncherForActivityResult
         if (uri != null) runCatching {
             context.contentResolver.openOutputStream(uri)!!.use { PlanPdf.write(context, plan, it) }
+            Toast.makeText(context, R.string.pdf_saved, Toast.LENGTH_SHORT).show()
+        }.onFailure { Toast.makeText(context, it.message ?: "PDF", Toast.LENGTH_LONG).show() }
+    }
+    val schemaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val plan = vm.root ?: return@rememberLauncherForActivityResult
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)!!.use { SchemaPdf.write(context, plan, it) }
             Toast.makeText(context, R.string.pdf_saved, Toast.LENGTH_SHORT).show()
         }.onFailure { Toast.makeText(context, it.message ?: "PDF", Toast.LENGTH_LONG).show() }
     }
@@ -135,6 +144,7 @@ fun rememberExports(vm: AppViewModel): Exports {
         obj = { vm.root?.let { objLauncher.launch(fileName(it.name) + ".obj") } },
         aiPlan = { vm.root?.let { aiLauncher.launch(fileName(it.name) + "-ai-plan.json") } },
         sendBoard = { b -> boardToExport = b },
+        schema = { vm.root?.let { schemaLauncher.launch(fileName(it.name) + "-electrics.pdf") } },
     )
 }
 

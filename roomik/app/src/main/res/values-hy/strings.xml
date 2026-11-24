@@ -484,4 +484,19 @@
     <string name="asset_delete_q">Հեռացնե՞լ մոդելը գրադարանից։ Պլանների վրա պատճենները կմնան։</string>
     <string name="close">Փակել</string>
     <string name="hint_pick">Հպեք այս բաժնի օբյեկտին՝ ընտրելու և կարգավորումները տեսնելու համար, քաշելը շարժում է պլանը։ Վերևի ✋ Ընտրել-ով կարող եք շարժել և փոխել, մյուս կոճակներն ավելացնում են նորը։</string>
+    <string name="wv_room">Սենյակ</string>
+    <string name="wv_outside">դրսից</string>
+    <string name="wv_title">Պատ · %1$s մ</string>
+    <string name="wv_from">Տեսքը՝ %1$s</string>
+    <string name="wv_other_side">⇄ Մյուս կողմը</string>
+    <string name="wv_height">Բարձրություն՝ %1$s սմ</string>
+    <string name="wv_along">Ձախ եզրից՝ %1$s սմ</string>
+    <string name="wv_hint">Քաշեք սարքը վեր կամ վար՝ բարձրությունը փոխելու համար, կամ կողք՝ պատի երկայնքով տեղափոխելու։ Մալուխները հետևում են։</string>
+    <string name="wv_empty">Պատի այս կողմում ոչինչ չկա։</string>
+    <string name="wv_legend">Կետագիծ և գունատ՝ պատի մյուս կողմում · ◉ մալուխը կամ խողովակը գնում է սենյակ</string>
+    <string name="pdf_schema">Պահել էլեկտրական սխեման (PDF)</string>
+    <string name="schema_title">Էլեկտրական սխեմա</string>
+    <string name="schema_wall">Պատ %1$s · տեսքը՝ %2$s · %3$s մ</string>
+    <string name="schema_cables">Մալուխներ</string>
+    <string name="schema_note">Ամեն մալուխ ունի պիտակ՝ վահան-գիծ և տառ ամեն կտորի համար վահանից դուրս (1-3b)։ Նույն պիտակները պլանի և ամեն պատի վրա են։</string>
 </resources>

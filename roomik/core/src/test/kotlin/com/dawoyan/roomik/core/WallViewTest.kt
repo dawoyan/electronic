@@ -1,0 +1,72 @@
+package com.dawoyan.roomik.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class WallViewTest {
+    private val empty = Plan("t", "t")
+
+    /** A room 4 × 3 m with a board and a socket on its right wall (x = 4000), joined by a cable along it. */
+    private fun room(): Plan {
+        var p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
+        p = PlanOps.addPoint(p, PointKind.BOARD, P(3950.0, 500.0), 500.0)!!
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(3950.0, 2500.0), 500.0)!!
+        val (b, s) = p.points.map { it.id }
+        return PlanOps.addRoute(p, b, s, emptyList(), RouteLevel.CEILING)
+    }
+
+    private fun rightWall(p: Plan) = p.walls.first { w -> listOf(w.a, w.b).all { p.node(it)!!.x == 4000 } }
+
+    @Test fun faceShowsDevicesAndCableFromInside() {
+        val p = room()
+        val w = rightWall(p)
+        // the inside of the right wall faces -x
+        val side = if (dot((p.pos(w.b)!! - p.pos(w.a)!!).norm().left(), P(-1.0, 0.0)) > 0) 1 else -1
+        val f = assertNotNull(WallView.face(p, w.id, side))
+        val v = WallView.build(p, f)
+        assertEquals(2, v.devices.count { !it.behind })
+        val socket = v.devices.first { it.point.kind == PointKind.SOCKET }
+        val board = v.devices.first { it.point.kind == PointKind.BOARD }
+        // looking at the wall from inside (towards +x), plan y = 0 is on the left: the board (y 500) left of the socket
+        assertTrue(board.u < socket.u, "board ${board.u} socket ${socket.u}")
+        assertEquals(socket.point.height.toDouble(), socket.z)
+        // the cable: up from the board, along under the ceiling, down to the socket
+        val runs = v.cables.filter { !it.behind && !it.stub }
+        assertTrue(runs.any { kotlin.math.abs(it.u0 - it.u1) < 1 && it.z0 != it.z1 }, "vertical drop")
+        assertTrue(runs.any { kotlin.math.abs(it.z0 - it.z1) < 1 && kotlin.math.abs(it.u1 - it.u0) > 1500 }, "run along")
+        assertTrue(WallView.hasAnything(v))
+        // from outside the same things are behind
+        val out = WallView.build(p, WallView.face(p, w.id, -side)!!)
+        assertTrue(out.devices.all { it.behind })
+        assertTrue(!WallView.hasAnything(out))
+    }
+
+    @Test fun movingUpAndAlongKeepsTheCable() {
+        var p = room()
+        val w = rightWall(p)
+        val f = WallView.face(p, w.id, 1)!!
+        val s = p.points.first { it.kind == PointKind.SOCKET }
+        p = WallView.setHeight(p, f, s.id, 1100)
+        assertEquals(1100, p.points.first { it.id == s.id }.height)
+        p = WallView.setHeight(p, f, s.id, 99999)
+        assertEquals(f.height - 50, p.points.first { it.id == s.id }.height)
+        val before = WallView.build(p, f).devices.first { it.point.id == s.id }.u
+        p = WallView.slide(p, f, s.id, before - 700)
+        val moved = p.points.first { it.id == s.id }
+        assertEquals(4000, moved.x)
+        assertEquals(before - 700, WallView.build(p, f).devices.first { it.point.id == s.id }.u, 1.0)
+        assertEquals(1, p.routes.size)
+    }
+
+    @Test fun tagsNumberPiecesFromTheBoard() {
+        var p = room()
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(2000.0, 2950.0), 500.0)!!
+        val (_, s1, s2) = p.points.map { it.id }
+        p = PlanOps.addRoute(p, s1, s2, emptyList(), RouteLevel.CEILING)
+        val tags = CableTags.of(p, 0)
+        assertEquals(setOf("1-1a", "1-1b"), tags.values.toSet())
+        assertEquals("1-1a", tags[p.routes.first().id])
+    }
+}

@@ -63,13 +63,18 @@ object PlanPdf {
         doc.close()
     }
 
-    private fun paint(color: Int, size: Float = 8f, bold: Boolean = false, stroke: Float = 0f) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    internal fun paint(color: Int, size: Float = 8f, bold: Boolean = false, stroke: Float = 0f) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color; textSize = size
         typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         if (stroke > 0) { style = Paint.Style.STROKE; strokeWidth = stroke }
     }
 
-    private fun drawPlan(context: Context, plan: Plan, c: Canvas, pw: Float, ph: Float, arriving: List<Pair<Plan, com.dawoyan.roomik.core.Stair>> = emptyList()) {
+    /**
+     * [tags]: cable tags to write on each cable (the electrics schema), cables then coloured by wire size; [marks]: wall
+     * faces drawn on their own pages, each marked here with an arrow looking at it and its number.
+     */
+    internal fun drawPlan(context: Context, plan: Plan, c: Canvas, pw: Float, ph: Float, arriving: List<Pair<Plan, com.dawoyan.roomik.core.Stair>> = emptyList(),
+        tags: Map<Int, String>? = null, marks: List<Pair<com.dawoyan.roomik.core.WallView.Face, String>> = emptyList()) {
         val s = context.resources
         val title = paint(Color.BLACK, 14f, bold = true)
         c.drawText(plan.name, M, M, title)
@@ -193,7 +198,24 @@ object PlanPdf {
         for (rt in plan.routes) {
             val pts = routePlan(plan, rt) ?: continue
             val p = Path().apply { pts.forEachIndexed { i, q -> if (i == 0) moveTo(x(q.x), y(q.y)) else lineTo(x(q.x), y(q.y)) } }
-            c.drawPath(p, paint(0xFFD0342C.toInt(), stroke = 1f).apply { if (rt.level == RouteLevel.FLOOR) pathEffect = DashPathEffect(floatArrayOf(4f, 2f), 0f) })
+            val col = if (tags != null) cableInk(rt) else 0xFFD0342C.toInt()
+            c.drawPath(p, paint(col, stroke = 1f).apply { if (rt.level == RouteLevel.FLOOR) pathEffect = DashPathEffect(floatArrayOf(4f, 2f), 0f) })
+        }
+        // the cables' tags, each on the middle of its longest run
+        if (tags != null) for (rt in plan.routes) {
+            val pts = routePlan(plan, rt) ?: continue
+            val (a, b) = pts.zipWithNext().maxByOrNull { (a, b) -> (b - a).len } ?: continue
+            tag(c, tags[rt.id] ?: continue, x((a.x + b.x) / 2), y((a.y + b.y) / 2), cableInk(rt), 6f)
+        }
+        // the walls drawn on their own pages: an arrow looking at the face, with its number
+        for ((f, name) in marks) {
+            val at = f.at(f.length / 2) + f.toViewer * (f.thickness / 2.0 + 14 / k)
+            val cx = x(at.x); val cy = y(at.y)
+            val tw = f.toViewer * -1.0
+            val tip = P(cx + tw.x * 5.0, cy + tw.y * 5.0); val back = P(cx - tw.x * 3.0, cy - tw.y * 3.0)
+            val sd = f.right * 3.5
+            c.drawPath(Path().apply { moveTo(tip.x.toFloat(), tip.y.toFloat()); lineTo((back.x + sd.x).toFloat(), (back.y + sd.y).toFloat()); lineTo((back.x - sd.x).toFloat(), (back.y - sd.y).toFloat()); close() }, paint(0xFF2F6B8A.toInt()))
+            c.drawText(name, (cx - tw.x * 11).toFloat(), (cy - tw.y * 11).toFloat() + 2.5f, paint(0xFF2F6B8A.toInt(), 7f, bold = true).apply { textAlign = Paint.Align.CENTER })
         }
         // Switch → lamp links.
         val placed = Interior.place(plan)
@@ -229,7 +251,18 @@ object PlanPdf {
         c.drawText(s.getString(R.string.cable) + " · h = cm", lx + 18f, ly, paint(Color.BLACK, 7f))
     }
 
-    private fun symbol(c: Canvas, kind: PointKind, cx: Float, cy: Float, r: Float) {
+    /** A cable's colour by its wire size (110 V green), as in the editor. */
+    internal fun cableInk(r: com.dawoyan.roomik.core.Route): Int = cableColor(r).let { android.graphics.Color.rgb((it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
+
+    /** A tag on a coloured plate centred on ([cx], [cy]). */
+    internal fun tag(c: Canvas, text: String, cx: Float, cy: Float, bg: Int, size: Float) {
+        val tp = paint(Color.WHITE, size, bold = true).apply { textAlign = Paint.Align.CENTER }
+        val w = tp.measureText(text) + size * 0.7f
+        c.drawRoundRect(RectF(cx - w / 2, cy - size * 0.75f, cx + w / 2, cy + size * 0.5f), 1.5f, 1.5f, paint(bg))
+        c.drawText(text, cx, cy + size * 0.28f, tp)
+    }
+
+    internal fun symbol(c: Canvas, kind: PointKind, cx: Float, cy: Float, r: Float) {
         val fill = when (kind) {
             PointKind.SOCKET -> 0xFFF08A24; PointKind.SWITCH -> 0xFF2F7FD6; PointKind.LAMP -> 0xFFFFD23F
             PointKind.APPLIANCE -> 0xFFC0392B; PointKind.BOARD -> 0xFF8D97A5; PointKind.LOW_CURRENT_BOARD -> 0xFF325A7A; PointKind.LOW_CURRENT_BOX -> 0xFF2E9E5B

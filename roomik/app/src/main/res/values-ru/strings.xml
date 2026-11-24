@@ -484,4 +484,19 @@
     <string name="asset_delete_q">Убрать модель из библиотеки? Копии на планах останутся.</string>
     <string name="close">Закрыть</string>
     <string name="hint_pick">Коснитесь объекта этого меню, чтобы выбрать его и увидеть настройки; перетаскивание двигает план. ✋ Выбор вверху — двигать и менять; остальные кнопки добавляют новое.</string>
+    <string name="wv_room">Комната</string>
+    <string name="wv_outside">снаружи</string>
+    <string name="wv_title">Стена · %1$s м</string>
+    <string name="wv_from">Вид из: %1$s</string>
+    <string name="wv_other_side">⇄ Другая сторона</string>
+    <string name="wv_height">Высота: %1$s см</string>
+    <string name="wv_along">От левого края: %1$s см</string>
+    <string name="wv_hint">Потяните устройство вверх или вниз, чтобы изменить высоту, или вбок, чтобы сдвинуть вдоль стены. Кабели следуют.</string>
+    <string name="wv_empty">С этой стороны стены ничего нет.</string>
+    <string name="wv_legend">Пунктир и бледное: с другой стороны стены · ◉ кабель или труба уходит в комнату</string>
+    <string name="pdf_schema">Сохранить схему электрики (PDF)</string>
+    <string name="schema_title">Схема электрики</string>
+    <string name="schema_wall">Стена %1$s · вид из: %2$s · %3$s м</string>
+    <string name="schema_cables">Кабели</string>
+    <string name="schema_note">У каждого кабеля метка: щит-линия и буква каждого куска от щита (1-3b). Те же метки на плане и на каждой стене.</string>
 </resources>

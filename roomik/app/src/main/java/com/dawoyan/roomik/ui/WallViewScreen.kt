@@ -1,0 +1,300 @@
+package com.dawoyan.roomik.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.dawoyan.roomik.AppViewModel
+import com.dawoyan.roomik.R
+import com.dawoyan.roomik.core.CableTags
+import com.dawoyan.roomik.core.Geo
+import com.dawoyan.roomik.core.OpeningKind
+import com.dawoyan.roomik.core.Plan
+import com.dawoyan.roomik.core.PointKind
+import com.dawoyan.roomik.core.Rooms
+import com.dawoyan.roomik.core.WallView
+import com.dawoyan.roomik.core.sizeOrDefault
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** The name of what the face looks into: the room on that side, or outside. */
+@Composable
+fun faceSideName(plan: Plan, f: WallView.Face): String {
+    val lang = language()
+    val q = f.at(f.length / 2) + f.toViewer * (f.thickness / 2.0 + 250.0)
+    val room = Rooms.detect(plan).firstOrNull { Geo.inside(q, it.polygon) }
+    return room?.let { r -> r.info?.name?.takeIf { it.isNotBlank() } ?: r.info?.type?.label(lang) ?: (stringResource(R.string.wv_room) + " " + num(r.area, 1) + " " + stringResource(R.string.m2)) }
+        ?: stringResource(R.string.wv_outside)
+}
+
+/**
+ * Wall [wallId] seen straight on from [side0]: its doors and windows, the devices on it and the cables and pipes running
+ * over it, each cable with its tag (the same as on the plan and in the printed schema). A device dragged moves up or
+ * down (its height), or along the wall; the cables follow.
+ */
+@Composable
+fun WallViewDialog(vm: AppViewModel, wallId: Int, side0: Int, onDismiss: () -> Unit) {
+    var side by remember(wallId) { mutableStateOf(side0) }
+    var picked by remember(wallId) { mutableStateOf<Int?>(null) }
+    val plan = vm.plan ?: return
+    val root = vm.root ?: return
+    val face = WallView.face(plan, wallId, side) ?: run { onDismiss(); return }
+    val view = remember(plan, side) { WallView.build(plan, face) }
+    val tags = remember(root, vm.floor) { CableTags.of(root, vm.floor) }
+    val tm = rememberTextMeasurer()
+    val accent = MaterialTheme.colorScheme.primary
+    val from = faceSideName(plan, face)
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.wv_title, num(face.length / 1000, 2)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.wv_from, from), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(onClick = { side = -side; picked = null }) { Text(stringResource(R.string.wv_other_side)) }
+                    TextButton(onClick = onDismiss) { Text("✕", fontSize = 20.sp) }
+                }
+                Canvas(Modifier.fillMaxWidth().weight(1f).background(Color(0xFFF7F5F0)).pointerInput(side) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        // the latest plan and face: the gesture handler lives on while the plan changes under it
+                        val plan = vm.plan ?: return@awaitEachGesture
+                        val face = WallView.face(plan, wallId, side) ?: return@awaitEachGesture
+                        val view = WallView.build(plan, face)
+                        val fr = frame(size.width.toFloat(), size.height.toFloat(), face, density)
+                        // the device nearest the finger, on this face (those behind the wall are not moved from here)
+                        val hitR = 30.dp.toPx()
+                        val hit = view.devices.filter { !it.behind && !it.free }.minByOrNull { (fr.at(it.u, it.z) - down.position).getDistance() }
+                            ?.takeIf { (fr.at(it.u, it.z) - down.position).getDistance() <= hitR }
+                        picked = hit?.point?.id
+                        if (hit == null) return@awaitEachGesture
+                        val before = plan
+                        var axis = 0 // 0 not yet, 1 up/down, 2 along
+                        var total = Offset.Zero
+                        var after = before
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull() ?: break
+                            if (!ch.pressed) break
+                            total += ch.positionChange()
+                            ch.consume()
+                            if (axis == 0 && total.getDistance() > viewConfiguration.touchSlop) axis = if (abs(total.y) >= abs(total.x)) 1 else 2
+                            if (axis == 1) {
+                                val z = ((hit.z - total.y / fr.k) / 10.0).roundToInt() * 10
+                                after = WallView.setHeight(before, face, hit.point.id, z)
+                                vm.preview(after)
+                            } else if (axis == 2) {
+                                val u = ((hit.u + total.x / fr.k) / 10.0).roundToInt() * 10.0
+                                after = WallView.slide(before, face, hit.point.id, u)
+                                vm.preview(after)
+                            }
+                        }
+                        if (after !== before) vm.commit(after, before, tidy = false)
+                    }
+                }) {
+                    val fr = frame(size.width, size.height, face, density)
+                    drawWallView(this, plan, fr, view, tags, picked, accent, tm)
+                }
+                // the picked device: its height and place, in steps of 5 cm
+                val pd = picked?.let { id -> view.devices.firstOrNull { it.point.id == id } }
+                Column(Modifier.fillMaxWidth().height(230.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    if (pd != null) {
+                        Text(pointName(pd.point.kind) + pd.point.name.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(), fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(stringResource(R.string.wv_height, cm(pd.z)), Modifier.width(150.dp))
+                            for (dz in listOf(-50, 50)) OutlinedButton(onClick = { vm.commit(WallView.setHeight(plan, face, pd.point.id, pd.z.roundToInt() + dz), plan, tidy = false) }) {
+                                Text(if (dz < 0) "↓ 5" else "↑ 5")
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(stringResource(R.string.wv_along, cm(pd.u)), Modifier.width(150.dp))
+                            for (du in listOf(-50, 50)) OutlinedButton(onClick = { vm.commit(WallView.slide(plan, face, pd.point.id, pd.u + du), plan, tidy = false) }) {
+                                Text(if (du < 0) "← 5" else "→ 5")
+                            }
+                        }
+                    } else Text(stringResource(if (WallView.hasAnything(view)) R.string.wv_hint else R.string.wv_empty), style = MaterialTheme.typography.bodySmall)
+                    // the cables on this face, by tag
+                    val onFace = view.cables.filter { !it.behind }.map { it.id }.distinct()
+                    for (rid in onFace) {
+                        val r = plan.routes.firstOrNull { it.id == rid } ?: continue
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(tags[rid] ?: "?", Modifier.background(cableColor(r), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 1.dp), color = Color.White, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Text("${r.cores}×${mm2Text(r.mm2)} mm²" + r.label.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() +
+                                " · " + num(com.dawoyan.roomik.core.Cables.length(plan, r) / 1000, 1) + " " + stringResource(R.string.m), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    // and the pipes, by colour
+                    for (pid in view.pipes.filter { !it.behind }.map { it.id }.distinct()) {
+                        val pp = plan.pipes.firstOrNull { it.id == pid } ?: continue
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("●", color = Color(0xFF000000 or pp.system.color.toLong()), fontSize = 22.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(systemName(pp.system) + " · Ø" + pp.sizeOrDefault() + " · h" + cm(pp.height.toDouble()), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text(stringResource(R.string.wv_legend), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        }
+    }
+}
+
+fun cableColor(r: com.dawoyan.roomik.core.Route): Color = if (r.volts == 110) VOLT110 else mm2Color(r.mm2)
+
+/** Where the face is drawn: [k] px per mm, the floor's left end at ([x0], [y0]). */
+class WallFrame(val k: Float, val x0: Float, val y0: Float) {
+    fun at(u: Double, z: Double) = Offset(x0 + (u * k).toFloat(), y0 - (z * k).toFloat())
+}
+
+private fun frame(w: Float, h: Float, f: WallView.Face, density: Float): WallFrame {
+    val m = 44f * density
+    val k = minOf((w - 2 * m) / f.length.toFloat(), (h - 2 * m) / f.height.toFloat())
+    val x0 = (w - f.length.toFloat() * k) / 2
+    val y0 = h - (h - f.height * k) / 2
+    return WallFrame(k, x0, y0)
+}
+
+private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.View, tags: Map<Int, String>, picked: Int?, accent: Color,
+    tm: androidx.compose.ui.text.TextMeasurer) = with(ds) {
+    val f = v.face
+    val dp = density
+    val ink = Color(0xFF3A3F4B)
+    // the wall's face
+    val tl = fr.at(0.0, f.height.toDouble()); val br = fr.at(f.length, 0.0)
+    drawRect(Color(0xFFE9E4DA), tl, Size(br.x - tl.x, br.y - tl.y))
+    drawRect(ink, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(1.5f * dp))
+    drawLine(ink, Offset(tl.x - 16 * dp, br.y), Offset(br.x + 16 * dp, br.y), 3f * dp)
+    // heights every 50 cm on the left
+    val small = TextStyle(fontSize = 9.sp, color = Color(0xFF6A707C))
+    for (z in 0..f.height step 500) {
+        val o = fr.at(0.0, z.toDouble())
+        drawLine(Color(0x22000000), o, Offset(br.x, o.y), 1f)
+        val t = tm.measure(cm(z.toDouble()), small)
+        drawText(t, topLeft = Offset(o.x - t.size.width - 4 * dp, o.y - t.size.height / 2))
+    }
+    // its length under it
+    val lt = tm.measure(cm(f.length) + " cm", small)
+    drawText(lt, topLeft = Offset((tl.x + br.x - lt.size.width) / 2, br.y + 6 * dp))
+    // doors and windows
+    for (h in v.holes) {
+        val a = fr.at(h.u0, h.z1); val b = fr.at(h.u1, h.z0)
+        val fill = if (h.opening.kind == OpeningKind.WINDOW) Color(0xFFCFE6F5) else Color.White
+        drawRect(fill, a, Size(b.x - a.x, b.y - a.y))
+        drawRect(Color(0xFF8A6440), a, Size(b.x - a.x, b.y - a.y), style = Stroke(1.5f * dp))
+    }
+    // pipes, then cables; behind the wall faint and dashed
+    val dash = PathEffect.dashPathEffect(floatArrayOf(8f * dp, 5f * dp))
+    fun run(r: WallView.Run, c: Color, width: Float) {
+        val a = fr.at(r.u0, r.z0); val b = fr.at(r.u1, r.z1)
+        val col = if (r.behind) c.copy(alpha = 0.3f) else c
+        if (r.stub) {
+            // where it goes off into the room (or through the wall)
+            drawCircle(col, 4.5f * dp, a, style = Stroke(2f * dp))
+            drawCircle(col, 1.8f * dp, a)
+        } else drawLine(col, a, b, width, pathEffect = if (r.behind) dash else null)
+    }
+    val pipes = plan.pipes.associateBy { it.id }
+    for (r in v.pipes) {
+        val pp = pipes[r.id] ?: continue
+        run(r, Color(0xFF000000 or pp.system.color.toLong()), maxOf(3f * dp, pp.sizeOrDefault() * fr.k))
+    }
+    val routes = plan.routes.associateBy { it.id }
+    fun colorOf(id: Int) = routes[id]?.let { cableColor(it) } ?: Color(0xFFD0342C)
+    for (r in v.cables) run(r, colorOf(r.id), 3f * dp)
+    // devices
+    for (d in v.devices) {
+        val o = fr.at(d.u, d.z)
+        val col = deviceColor(d.point.kind)
+        val r = 9f * dp
+        val alpha = if (d.behind) 0.3f else 1f
+        if (d.point.id == picked) {
+            drawCircle(accent.copy(alpha = 0.25f), r * 2.2f, o)
+            // its height and distance from the left end
+            val fl = fr.at(d.u, 0.0); val left = fr.at(0.0, d.z)
+            drawLine(accent, fl, o, 1.5f * dp, pathEffect = dash)
+            drawLine(accent, left, o, 1.5f * dp, pathEffect = dash)
+            val st = TextStyle(fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+            plate(tm, "↕ " + cm(d.z), Offset(o.x + 14 * dp, (o.y + fl.y) / 2), st, accent)
+            plate(tm, "↔ " + cm(d.u), Offset((left.x + o.x) / 2, o.y - 14 * dp), st, accent)
+        }
+        if (d.point.kind == PointKind.BOARD || d.point.kind == PointKind.LOW_CURRENT_BOARD) {
+            val w = 300 * fr.k; val h = 400 * fr.k
+            drawRect(col.copy(alpha = alpha), Offset(o.x - w / 2, o.y - h / 2), Size(w, h))
+            drawRect(ink.copy(alpha = alpha), Offset(o.x - w / 2, o.y - h / 2), Size(w, h), style = Stroke(1.5f * dp))
+        } else {
+            drawCircle(col.copy(alpha = alpha), r, o)
+            drawCircle(ink.copy(alpha = alpha), r, o, style = Stroke(1.5f * dp))
+            if (d.point.kind == PointKind.SOCKET) { drawCircle(ink.copy(alpha = alpha), 1.8f * dp, Offset(o.x - 3.5f * dp, o.y)); drawCircle(ink.copy(alpha = alpha), 1.8f * dp, Offset(o.x + 3.5f * dp, o.y)) }
+            if (d.point.kind == PointKind.SWITCH) drawLine(ink.copy(alpha = alpha), Offset(o.x - 3 * dp, o.y + 4 * dp), Offset(o.x + 3 * dp, o.y - 4 * dp), 1.5f * dp)
+        }
+        if (!d.behind && d.point.count > 1) {
+            val t = tm.measure("×${d.point.count}", small)
+            drawText(t, topLeft = Offset(o.x + r + 2 * dp, o.y - r - t.size.height / 2))
+        }
+    }
+    // one tag per cable, on its longest piece on this face
+    val st = TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+    for ((id, rs) in v.cables.filter { !it.behind && !it.stub }.groupBy { it.id }) {
+        val best = rs.maxBy { it.len }
+        val mid = fr.at((best.u0 + best.u1) / 2, (best.z0 + best.z1) / 2)
+        plate(tm, tags[id] ?: "?", mid, st, colorOf(id))
+    }
+}
+
+fun deviceColor(kind: PointKind): Color = Color(when (kind) {
+    PointKind.SOCKET -> 0xFFF08A24; PointKind.SWITCH -> 0xFF2F7FD6; PointKind.LAMP -> 0xFFFFD23F
+    PointKind.APPLIANCE -> 0xFFC0392B; PointKind.BOARD -> 0xFF8D97A5; PointKind.LOW_CURRENT_BOARD -> 0xFF325A7A; PointKind.LOW_CURRENT_BOX -> 0xFF2E9E5B
+    PointKind.RISER -> 0xFF8E6CC9; PointKind.JUNCTION -> 0xFFD0342C
+})
+
+private fun DrawScope.plate(tm: androidx.compose.ui.text.TextMeasurer, text: String, center: Offset, style: TextStyle, bg: Color) {
+    val t = tm.measure(text, style)
+    val pad = 3f * density
+    drawRoundRect(bg, Offset(center.x - t.size.width / 2 - pad, center.y - t.size.height / 2 - pad / 2),
+        Size(t.size.width + 2 * pad, t.size.height + pad), androidx.compose.ui.geometry.CornerRadius(4f * density))
+    drawText(t, topLeft = Offset(center.x - t.size.width / 2, center.y - t.size.height / 2))
+}

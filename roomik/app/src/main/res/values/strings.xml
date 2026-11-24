@@ -484,4 +484,19 @@
     <string name="asset_delete_q">Remove this model from the library? Copies already on plans stay.</string>
     <string name="close">Close</string>
     <string name="hint_pick">Tap something of this menu to pick it and see its settings; a drag moves the plan. ✋ Select above to move and change things; the other chips add new ones.</string>
+    <string name="wv_room">Room</string>
+    <string name="wv_outside">outside</string>
+    <string name="wv_title">Wall · %1$s m</string>
+    <string name="wv_from">Seen from: %1$s</string>
+    <string name="wv_other_side">⇄ Other side</string>
+    <string name="wv_height">Height: %1$s cm</string>
+    <string name="wv_along">From left: %1$s cm</string>
+    <string name="wv_hint">Drag a device up or down to change its height, or sideways to move it along the wall. Cables follow.</string>
+    <string name="wv_empty">Nothing on this side of the wall.</string>
+    <string name="wv_legend">Dashed and pale: on the other side of the wall · ◉ a cable or pipe going off into the room</string>
+    <string name="pdf_schema">Save electrics schema (PDF)</string>
+    <string name="schema_title">Electrics schema</string>
+    <string name="schema_wall">Wall %1$s · seen from %2$s · %3$s m</string>
+    <string name="schema_cables">Cables</string>
+    <string name="schema_note">Each cable has a tag: board-line and a letter for each piece from the board out (1-3b). The same tags are on the plan and on each wall.</string>
 </resources>
