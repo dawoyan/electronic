@@ -56,6 +56,7 @@ import com.dawoyan.roomik.core.Plan
 import com.dawoyan.roomik.core.PointKind
 import com.dawoyan.roomik.core.Rooms
 import com.dawoyan.roomik.core.WallView
+import androidx.compose.runtime.LaunchedEffect
 import com.dawoyan.roomik.core.sizeOrDefault
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -151,11 +152,13 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                             if (hit == null) { if (moved) pan += delta; continue }
                             if (axis == 0 && moved) axis = if (abs(total.y) >= abs(total.x)) 1 else 2
                             if (axis == 1) {
-                                val z = ((hit.z - total.y / fr.k) / 10.0).roundToInt() * 10
+                                val k = frame(size.width.toFloat(), size.height.toFloat(), face, density, zoom, pan).k
+                                val z = ((hit.z - total.y / k) / 10.0).roundToInt() * 10
                                 after = WallView.setHeight(before, face, hit.point.id, z)
                                 vm.preview(after)
                             } else if (axis == 2) {
-                                val u = ((hit.u + total.x / fr.k) / 10.0).roundToInt() * 10.0
+                                val k = frame(size.width.toFloat(), size.height.toFloat(), face, density, zoom, pan).k
+                                val u = ((hit.u + total.x / k) / 10.0).roundToInt() * 10.0
                                 after = WallView.slide(before, face, hit.point.id, u)
                                 vm.preview(after)
                             }
@@ -167,28 +170,31 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                     val fr = frame(size.width, size.height, face, density, zoom, pan)
                     drawWallView(this, plan, fr, view, tags, picked, accent, tm)
                 }
-                // the picked device: its height and place, in steps of 5 cm
+                // the picked device: its height and place typed in cm, then the same settings as on the plan
                 val pd = picked?.let { id -> view.devices.firstOrNull { it.point.id == id } }
-                Column(Modifier.fillMaxWidth().height(230.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    if (pd != null) {
-                        Text(pointName(pd.point.kind) + pd.point.name.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(), fontWeight = FontWeight.Bold)
-                        // typed in centimetres: the height from the floor, the place from the wall's left corner
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CmField(stringResource(R.string.wv_height_cm), pd.z, pd.point.id, Modifier.weight(1f)) { mm ->
-                                vm.commit(WallView.setHeight(plan, face, pd.point.id, mm.roundToInt()), plan, tidy = false) }
-                            if (!pd.free) CmField(stringResource(R.string.wv_along_cm), pd.u, pd.point.id, Modifier.weight(1f)) { mm ->
-                                vm.commit(WallView.slide(plan, face, pd.point.id, mm), plan, tidy = false) }
-                        }
-                    } else Text(stringResource(if (WallView.hasAnything(view)) R.string.wv_hint else R.string.wv_empty), style = MaterialTheme.typography.bodySmall)
+                if (pd != null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CmField(stringResource(R.string.wv_height_cm), pd.z, pd.point.id, Modifier.weight(1f)) { mm ->
+                            vm.commit(WallView.setHeight(plan, face, pd.point.id, mm.roundToInt()), plan, tidy = false) }
+                        if (!pd.free) CmField(stringResource(R.string.wv_along_cm), pd.u, pd.point.id, Modifier.weight(1f)) { mm ->
+                            vm.commit(WallView.slide(plan, face, pd.point.id, mm), plan, tidy = false) }
+                    }
+                    val panelEd = remember { EditorState().apply { category = Tool.ELECTRIC; tool = Tool.SELECT; selectOnly = Tool.ELECTRIC; browse = true } }
+                    panelEd.sel = Sel.PointSel(pd.point.id)
+                    val rooms = remember(plan) { Rooms.detect(plan) }
+                    SelectionPanel(vm, panelEd, plan, rooms)
+                    // deleted (or something else picked) in the panel: nothing picked here either
+                    LaunchedEffect(panelEd.sel) { if ((panelEd.sel as? Sel.PointSel)?.id != pd.point.id) picked = null }
+                } else Column(Modifier.fillMaxWidth().height(200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(stringResource(if (WallView.hasAnything(view)) R.string.wv_hint else R.string.wv_empty), style = MaterialTheme.typography.bodySmall)
                     // the cables on this face, by tag
                     // with a device picked only its own cables, else all on this face
                     val onFace = view.cables.filter { !it.behind }.map { it.id }.distinct()
-                        .filter { rid -> pd == null || plan.routes.firstOrNull { it.id == rid }?.let { it.from == pd.point.id || it.to == pd.point.id } == true }
                     for (rid in onFace) {
                         val r = plan.routes.firstOrNull { it.id == rid } ?: continue
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(tags[rid] ?: "?", Modifier.background(cableColor(r), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 1.dp), color = Color.White, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
+                            Text(tags[rid] ?: "?", Modifier.background(cableColor(r), MaterialTheme.shapes.small).padding(horizontal = 4.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Spacer(Modifier.width(6.dp))
                             Text("${r.cores}×${mm2Text(r.mm2)} mm²" + r.label.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() +
                                 " · " + num(com.dawoyan.roomik.core.Cables.length(plan, r) / 1000, 1) + " " + stringResource(R.string.m), style = MaterialTheme.typography.bodySmall)
                         }
@@ -255,11 +261,26 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     }
     // pipes, then cables; behind the wall faint and dashed
     val dash = PathEffect.dashPathEffect(floatArrayOf(8f * dp, 5f * dp))
-    fun run(r: WallView.Run, c: Color, width: Float, lane: Int = 0) {
-        // cables on top of one another drawn side by side
-        val step = WallView.laneStep(lane) * 6f * dp
-        val sh = if (abs(r.z1 - r.z0) < 1) Offset(0f, step) else Offset(step, 0f)
+    fun run(r: WallView.Run, c: Color, width: Float, lane: Int = 0, wires: List<Color>? = null) {
+        // cables on top of one another drawn side by side, close together
+        val horiz = abs(r.z1 - r.z0) < 1
+        val step = WallView.laneStep(lane) * (if (wires != null) wires.size * WIRE + 1.5f else 6f) * dp
+        val sh = if (horiz) Offset(0f, step) else Offset(step, 0f)
         val a = fr.at(r.u0, r.z0) + sh; val b = fr.at(r.u1, r.z1) + sh
+        if (wires != null && !r.stub) {
+            // a cable as its wires in their colours: L red, N blue, PE green-yellow (L1 brown, L2 black, L3 grey for three phases)
+            val across = if (horiz) Offset(0f, 1f) else Offset(1f, 0f)
+            val alpha = if (r.behind) 0.3f else 1f
+            drawLine(Color.White.copy(alpha = alpha), a, b, (wires.size * WIRE + 1.5f) * dp)
+            wires.forEachIndexed { i, wc ->
+                val o = across * ((i - (wires.size - 1) / 2f) * WIRE * dp)
+                drawLine(wc.copy(alpha = alpha), a + o, b + o, WIRE * dp, pathEffect = if (r.behind) dash else null)
+                // PE: yellow stripes over the green
+                if (wc == PE_GREEN) drawLine(Color(0xFFF2D21B).copy(alpha = alpha), a + o, b + o, WIRE * dp,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f * dp, 5f * dp)))
+            }
+            return
+        }
         val col = if (r.behind) c.copy(alpha = 0.3f) else c
         if (r.stub) {
             // where it goes off into the room (or through the wall)
@@ -280,7 +301,7 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     val routes = plan.routes.associateBy { it.id }
     fun colorOf(id: Int) = routes[id]?.let { cableColor(it) } ?: Color(0xFFD0342C)
     val lanes = WallView.lanes(v.cables)
-    v.cables.forEachIndexed { i, r -> run(r, colorOf(r.id), 4f * dp, lanes[i]) }
+    v.cables.forEachIndexed { i, r -> run(r, colorOf(r.id), 4f * dp, lanes[i], routes[r.id]?.let { wireColors(it.cores) }) }
     // a device picked: only its own cables are named
     val mine = picked?.let { id -> plan.routes.filter { it.from == id || it.to == id }.map { it.id }.toSet() }
     // devices
@@ -318,7 +339,7 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
     val st = TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
     for ((id, rs) in v.cables.withIndex().filter { !it.value.behind && !it.value.stub && (mine == null || it.value.id in mine) }.groupBy { it.value.id }) {
         val (bi, best) = rs.maxBy { it.value.len }
-        val step = WallView.laneStep(lanes[bi]) * 6f * dp
+        val step = WallView.laneStep(lanes[bi]) * ((routes[id]?.cores ?: 3) * WIRE + 1.5f) * dp
         // tags of cables side by side staggered along the run, so they do not cover each other
         val t = (0.5 + WallView.laneStep(lanes[bi]) * 0.22).coerceIn(0.1, 0.9)
         val mid = fr.at(best.u0 + (best.u1 - best.u0) * t, best.z0 + (best.z1 - best.z0) * t) + (if (abs(best.z1 - best.z0) < 1) Offset(0f, step) else Offset(step, 0f))
@@ -353,4 +374,20 @@ private fun CmField(label: String, mm: Double, key: Int, modifier: Modifier, onS
             imeAction = androidx.compose.ui.text.input.ImeAction.Done),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { apply(); keyboard?.hide() }),
     )
+}
+
+/** Width of one wire drawn in the wall view, dp. */
+private const val WIRE = 1.8f
+private val PE_GREEN = Color(0xFF2E9E44)
+
+/** The wires of a cable of [cores] in their usual colours. */
+fun wireColors(cores: Int): List<Color> {
+    val l = Color(0xFFD0342C); val n = Color(0xFF2F6FD6)
+    return when (cores) {
+        1 -> listOf(l)
+        2 -> listOf(l, n)
+        3 -> listOf(l, n, PE_GREEN)
+        4 -> listOf(Color(0xFF8B5A2B), Color(0xFF222222), Color(0xFF8A8F96), n)
+        else -> listOf(Color(0xFF8B5A2B), Color(0xFF222222), Color(0xFF8A8F96), n, PE_GREEN)
+    }
 }

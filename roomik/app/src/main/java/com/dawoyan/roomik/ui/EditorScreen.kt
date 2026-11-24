@@ -2724,7 +2724,7 @@ private fun DrawScope.label(tm: TextMeasurer, text: String, center: Offset, styl
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: List<Room>) {
+internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: List<Room>) {
     val boardExports = rememberExports(vm)
     val lang = language()
     var editLength by remember { mutableStateOf(false) }
