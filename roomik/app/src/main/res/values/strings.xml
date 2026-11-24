@@ -502,4 +502,5 @@
     <string name="wv_height_cm">Height, cm</string>
     <string name="wv_along_cm">From left corner, cm</string>
     <string name="earth">Ground</string>
+    <string name="room_areas">Room areas (m²)</string>
 </resources>

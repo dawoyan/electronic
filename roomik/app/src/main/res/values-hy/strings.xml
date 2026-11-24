@@ -502,4 +502,5 @@
     <string name="wv_height_cm">Բարձրություն, սմ</string>
     <string name="wv_along_cm">Ձախ անկյունից, սմ</string>
     <string name="earth">Հողանցում</string>
+    <string name="room_areas">Սենյակների մակերեսներ (մ²)</string>
 </resources>

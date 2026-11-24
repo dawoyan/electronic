@@ -502,4 +502,5 @@
     <string name="wv_height_cm">Высота, см</string>
     <string name="wv_along_cm">От левого угла, см</string>
     <string name="earth">Заземление</string>
+    <string name="room_areas">Площади комнат (м²)</string>
 </resources>

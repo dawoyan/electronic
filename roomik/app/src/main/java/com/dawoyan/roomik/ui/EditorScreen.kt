@@ -1973,7 +1973,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         // Room names and clear floor areas.
         for (r in rooms) {
             val title = r.info?.name?.takeIf { it.isNotEmpty() } ?: r.info?.type?.label(lang)
-            val text = (if (title != null) "$title\n" else "") + num(r.area) + " " + m2
+            // the area only when shown (View → Room areas); the name always
+            val text = listOfNotNull(title, (num(r.area) + " " + m2).takeIf { vm.showAreas }).joinToString("\n")
+            if (text.isEmpty()) continue
             label(tm, text, ed.toScreen(r.anchor), TextStyle(fontSize = 12.sp, color = Color(0xFF20242C), fontWeight = FontWeight.Medium, textAlign = TextAlign.Center), null)
         }
 
@@ -4431,6 +4433,7 @@ private fun ViewMenu(vm: AppViewModel, ed: EditorState) {
             HorizontalDivider()
             check(stringResource(R.string.see_through), vm.seeThrough) { vm.showSeeThrough(!vm.seeThrough) }
             check(stringResource(R.string.dimensions), vm.showDims) { vm.showDimsOn(!vm.showDims) }
+            check(stringResource(R.string.room_areas), vm.showAreas) { vm.showAreasOn(!vm.showAreas) }
             check(stringResource(R.string.pillar_grid), vm.showPillarGrid) { vm.showPillarGridOn(!vm.showPillarGrid) }
             val root = vm.root
             if (root != null && (root.floors.isNotEmpty() || root.basements.isNotEmpty())) {

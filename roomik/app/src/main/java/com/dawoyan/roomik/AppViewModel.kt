@@ -146,6 +146,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var showPillarGrid by mutableStateOf(prefs.getBoolean("pillarGrid", true)); private set
     fun showPillarGridOn(v: Boolean) { showPillarGrid = v; prefs.edit().putBoolean("pillarGrid", v).apply() }
     fun showDimsOn(v: Boolean) { showDims = v; prefs.edit().putBoolean("showDims", v).apply() }
+    /** Room areas (m²) written in the rooms on the plan. */
+    var showAreas by mutableStateOf(prefs.getBoolean("showAreas", true)); private set
+    fun showAreasOn(v: Boolean) { showAreas = v; prefs.edit().putBoolean("showAreas", v).apply() }
     fun showSeeThrough(v: Boolean) { seeThrough = v; prefs.edit().putBoolean("seeThrough", v).apply() }
     /** The floor whose walls are drawn faintly under the one edited: null = the next one towards the ground, [NO_FLOOR] = none. */
     var under by mutableStateOf<Int?>(null)
