@@ -324,7 +324,8 @@ object PlanOps {
         val relinked = if (cleared.points.any { it.id == load && it.kind == PointKind.LAMP }) cleared.copy(points = cleared.points.map { p ->
             if (p.id == load) p.copy(switchId = source.takeIf { sourcePoint?.kind == PointKind.SWITCH }, sourceId = source) else p
         }) else cleared.copy(points = cleared.points.map { p -> if (p.id == load) p.copy(sourceId = source) else p })
-        return addRoute(relinked, source, load, emptyList(), level)
+        // laid the way other cables go: along the walls, through doors, onto their runs
+        return Autoroute.connect(relinked, source, load, level)
     }
 
     /** Lamp [lampId] put under the nearest switch in its room (or open area); left on the board line when there is none. */

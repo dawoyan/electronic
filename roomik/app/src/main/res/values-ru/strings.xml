@@ -277,7 +277,7 @@
     <string name="help_general">Двойное нажатие выбирает то, что под (стену под крышей), и открывает его меню. Двумя пальцами — двигать и масштабировать план. «Вид» слева вверху — что показывать на плане.</string>
     <string name="junction">Распаечная коробка</string>
     <string name="junction_hint">Здесь кабели соединяются. Удалите, чтобы убрать ответвление.</string>
-    <string name="mixed_circuits">Свет и розетки идут разными кабелями</string>
+    <string name="mixed_circuits">Свет и розетки теперь на одной линии</string>
     <string name="board_lines">Кабели: %1$d · %2$s</string>
     <string name="board_lines_title">Кабели от этого щита</string>
     <string name="board_lines_none">Отсюда ещё не нарисовано кабелей. Рисуйте их в «Электрика» → «Кабель», начиная от щита.</string>
@@ -504,4 +504,6 @@
     <string name="earth">Заземление</string>
     <string name="room_areas">Площади комнат (м²)</string>
     <string name="light_cores">Новые кабели освещения: %1$d жилы</string>
+    <string name="pick_source">Источник</string>
+    <string name="pick_source_hint">Нажмите на щит, распаечную коробку или устройство, от которого питать</string>
 </resources>

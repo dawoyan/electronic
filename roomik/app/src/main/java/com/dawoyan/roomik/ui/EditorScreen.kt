@@ -974,14 +974,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 var to = pointNear(base, stroke.last())?.takeIf { it != from }
                 if (to == null) routeNear(base, stroke.last())?.let { rid ->
                     val r = base.routes.first { it.id == rid }
-                    if (Circuits.mixes(base, from, r.from)) { ed.toast = R.string.mixed_circuits; return }
+                    // lights and sockets on one line: allowed (a socket off a light junction box), said so
+                    if (Circuits.mixes(base, from, r.from)) ed.toast = R.string.mixed_circuits
                     Circuits.split(base, rid, stroke.last())?.let { (p2, box) -> if (box != from) { base = p2; to = box } }
                 }
                 val end = to?.let { at(it) } ?: stroke.last()
                 val path = Lines.orthogonal(listOf(start) + stroke.drop(1).dropLast(1) + end, tol)
                 val target = to
                 if (target != null) {
-                    if (Circuits.mixes(base, from, target)) { ed.toast = R.string.mixed_circuits; return }
+                    if (Circuits.mixes(base, from, target)) ed.toast = R.string.mixed_circuits
                     val via = followVia(base, from, Lines.straighten(listOf(at(from)) + prefix + path.drop(1)).drop(1).dropLast(1), target)
                     val after = PlanOps.addRoute(base, from, target, via, ed.routeLevel)
                     vm.commit(after, before)
@@ -1367,14 +1368,20 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             ed.sel = Sel.PointSel(a); ed.toast = R.string.paired
                         }
                         ed.tool == Tool.ELECTRIC && System.currentTimeMillis() - pressedAt >= 500 && h is Sel.PointSel &&
-                            before.points.firstOrNull { it.id == h.id }?.let { Circuits.kindOf(it.kind) != null } == true -> {
+                            before.points.firstOrNull { it.id == h.id }?.let { it.kind != PointKind.BOARD && it.kind != PointKind.RISER } == true -> {
                             ed.sourcePickFrom = h.id; ed.sourcePickTo = null; ed.sel = h; ed.linking = null
                             DebugLog.add("electric: load #${h.id} select source")
                             ed.toastText = "Tap the device that feeds this load, then confirm."
                         }
-                        ed.tool == Tool.ELECTRIC && ed.sourcePickFrom != null && h is Sel.PointSel && h.id != ed.sourcePickFrom -> {
-                            ed.sourcePickTo = h.id; ed.sel = h; ed.linking = null
-                            DebugLog.add("electric: load #${ed.sourcePickFrom} source candidate #${h.id}")
+                        ed.scope == Tool.ELECTRIC && ed.sourcePickFrom != null && h is Sel.PointSel && h.id != ed.sourcePickFrom -> {
+                            // the source tapped: its cable laid at once, the way other cables go (undo takes it back)
+                            val load = ed.sourcePickFrom!!
+                            val after = PlanOps.setPointSource(before, load, h.id, ed.routeLevel)
+                            vm.commit(after, before)
+                            val laid = after.routes.filter { r -> before.routes.none { it.id == r.id } }.maxByOrNull { it.id }
+                            ed.sel = laid?.let { Sel.RouteSel(it.id) } ?: Sel.PointSel(load); ed.editRouteId = laid?.id
+                            ed.sourcePickFrom = null; ed.sourcePickTo = null; ed.linking = null
+                            DebugLog.add("electric: #$load fed from #${h.id}")
                         }
                         // a gate put in the fence picked, or the picked gate moved, where it is tapped
                         pickedFence != null && onFence != null && (ed.gatePlacing != null || ed.gateMoving) -> {
@@ -1457,15 +1464,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                     // ends on a cable: joined to it in a junction box
                                     val r = before.routes.first { it.id == h.id }
                                     if (Circuits.mixes(before, from, r.from)) ed.toast = R.string.mixed_circuits
-                                    else Circuits.split(before, h.id, w)?.takeIf { it.second != from }?.let { (split, box) ->
+                                    Circuits.split(before, h.id, w)?.takeIf { it.second != from }?.let { (split, box) ->
                                         val after = PlanOps.addRoute(split, from, box, followVia(split, from, ed.routeVia, box), ed.routeLevel)
                                         vm.commit(after, before)
                                         ed.routeFrom = null; ed.routeVia = emptyList()
                                         ed.sel = Sel.PointSel(box)
                                     }
                                 }
-                                h is Sel.PointSel && from != null && h.id != from && Circuits.mixes(before, from, h.id) -> ed.toast = R.string.mixed_circuits
                                 h is Sel.PointSel && from != null && h.id != from -> {
+                                    if (Circuits.mixes(before, from, h.id)) ed.toast = R.string.mixed_circuits
                                     val after = PlanOps.addRoute(before, from, h.id, followVia(before, from, ed.routeVia, h.id), ed.routeLevel)
                                     vm.commit(after, before)
                                     ed.routeFrom = null; ed.routeVia = emptyList()
@@ -3666,6 +3673,14 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                                 vm.commit(if (point.sourceId == null && Circuits.toBoard(plan, point.id).isNotEmpty()) Autoroute.rewire(np, point.id, ed.routeLevel, rootWithChoice, vm.floor) else np)
                                 DebugLog.add("electric: ${point.kind} #${point.id} board=${if (i == 0) "auto" else Boards.name(boards[i - 1], ru)}") }
                         }
+                    }
+                    // ⇠ Source: tap the board, junction box or device that feeds this one; the cable is laid along the walls
+                    if (point.kind != PointKind.BOARD && point.kind != PointKind.RISER) {
+                        val hint = stringResource(R.string.pick_source_hint)
+                        FilterChip(ed.sourcePickFrom == point.id, onClick = {
+                            if (ed.sourcePickFrom == point.id) ed.sourcePickFrom = null
+                            else { ed.sourcePickFrom = point.id; ed.sourcePickTo = null; ed.toastText = hint }
+                        }, label = { Text("⇠ " + stringResource(R.string.pick_source)) })
                     }
                     if (Circuits.kindOf(point.kind) != null && Circuits.toBoard(plan, point.id).isEmpty())
                         IconButton(onClick = { joinToBoard(listOf(point.id)) }) { Icon(Icons.Default.Bolt, stringResource(R.string.join_board)) }

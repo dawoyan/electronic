@@ -277,7 +277,7 @@
     <string name="help_general">Double-tap picks what lies under (a wall under a roof) and opens its menu. Two fingers move and zoom the plan. View, top left, chooses what the plan shows.</string>
     <string name="junction">Junction box</string>
     <string name="junction_hint">Cables join here. Delete it to take the branch away.</string>
-    <string name="mixed_circuits">Lights and sockets go on separate cables</string>
+    <string name="mixed_circuits">Lights and sockets are now on one line</string>
     <string name="board_lines">Cables: %1$d · %2$s</string>
     <string name="board_lines_title">Cables from this board</string>
     <string name="board_lines_none">No cables drawn from here yet. Draw them in Electrics → Cable, starting at the board.</string>
@@ -504,4 +504,6 @@
     <string name="earth">Ground</string>
     <string name="room_areas">Room areas (m²)</string>
     <string name="light_cores">New light cables: %1$d wires</string>
+    <string name="pick_source">Source</string>
+    <string name="pick_source_hint">Tap the board, junction box or device that feeds it</string>
 </resources>

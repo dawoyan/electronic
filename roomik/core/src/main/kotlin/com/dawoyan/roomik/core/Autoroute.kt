@@ -104,6 +104,84 @@ object Autoroute {
         return g
     }
 
+    /**
+     * The turns of a cable from [u] to [v] the way a fitter lays it: on a grid round its two ends, along the walls,
+     * through doors, then onto the runs of cables already there when that costs no extra length; out-and-back spikes
+     * taken out.
+     */
+    fun viaFor(plan: Plan, u: ElPoint, v: ElPoint, rooms: List<Room> = Rooms.detect(plan), followExisting: Boolean = true): List<P> {
+        val a = Cables.end(plan, u).first; val b = Cables.end(plan, v).first
+        val g = grid(plan, a to b, rooms)
+        val hug = Circuits.kindOf(u) != Circuits.Kind.LIGHT && Circuits.kindOf(v) != Circuits.Kind.LIGHT
+        val raw = listOf(a) + route(g, a, b, Cables.normal(plan, u), Cables.normal(plan, v), hug, u.kind == PointKind.BOARD, v.kind == PointKind.BOARD) + b
+        val others = if (followExisting) plan.routes.mapNotNull { Cables.plan(plan, it) } else emptyList()
+        val followed = Lines.follow(raw, others, 150.0)
+        // sharing other cables' runs is good, but not when it sends this one a long way round
+        val pick = if (length(followed) > length(raw) + 300) raw else followed
+        return despike(plan, pick).drop(1).dropLast(1)
+    }
+
+    /** A cable from point [from] to point [to], laid by [viaFor]. */
+    fun connect(plan: Plan, from: Int, to: Int, level: RouteLevel): Plan {
+        val u = plan.points.firstOrNull { it.id == from } ?: return plan
+        val v = plan.points.firstOrNull { it.id == to } ?: return plan
+        return PlanOps.addRoute(plan, from, to, viaFor(plan, u, v), level)
+    }
+
+    private fun length(pts: List<P>) = pts.zipWithNext().sumOf { (a, b) -> (b - a).len }
+
+    /** How many walls (not at a door or passage) the path [pts] goes through. */
+    private fun crossings(plan: Plan, pts: List<P>): Int {
+        val doors = plan.openings.filter { it.kind != OpeningKind.WINDOW }
+        var n = 0
+        for ((c, d) in pts.zipWithNext()) for (w in plan.walls) {
+            val a = plan.pos(w.a) ?: continue; val b = plan.pos(w.b) ?: continue
+            val q = meet(c, d, a, b) ?: continue
+            if (doors.none { o -> (P(o.x.toDouble(), o.y.toDouble()) - q).len < o.width / 2.0 }) n++
+        }
+        return n
+    }
+
+    /**
+     * [pts] without spikes: a run going out and coming back the same way (out along x, a step across, back along x) cut
+     * short to where it can turn, and a run overshooting the next turn and doubling back; only where the shortcut goes
+     * through no more walls than the spike did.
+     */
+    fun despike(plan: Plan, pts: List<P>): List<P> {
+        var cur = Lines.straighten(pts)
+        var guard = 0
+        while (guard++ < 50) {
+            var changed = false
+            // doubling back on one line: A → B → C with B beyond C
+            for (i in 1 until cur.size - 1) {
+                val a = cur[i - 1]; val b = cur[i]; val c = cur[i + 1]
+                val ab = b - a; val bc = c - b
+                if (abs(cross(ab, bc)) < 1e-3 * (ab.len * bc.len + 1) && dot(ab, bc) < 0) {
+                    val next = cur.toMutableList().also { it.removeAt(i) }
+                    if (crossings(plan, next) <= crossings(plan, cur)) { cur = Lines.straighten(next); changed = true; break }
+                }
+            }
+            if (changed) continue
+            // a U: A → B out, B → C across, C → D back
+            for (i in 0 until cur.size - 3) {
+                val a = cur[i]; val b = cur[i + 1]; val c = cur[i + 2]; val d = cur[i + 3]
+                val out = b - a; val back = d - c
+                if (out.len < 1 || back.len < 1 || abs(cross(out, back)) > 1e-3 * out.len * back.len || dot(out, back) >= 0) continue
+                val dir = out.norm()
+                val l1 = out.len; val l3 = back.len
+                // short steps (out to beside a wall and back) are how cables keep to walls: only real spikes go
+                if (minOf(l1, l3) < 500) continue
+                val mid = if (l1 >= l3) listOf(a + dir * (l1 - l3), d) else listOf(a, d + dir * (l3 - l1))
+                val next = (cur.subList(0, i) + listOf(a) + mid + cur.subList(i + 4, cur.size)).distinctConsecutive()
+                if (length(next) < length(cur) - 1 && crossings(plan, next) <= crossings(plan, cur)) { cur = Lines.straighten(next); changed = true; break }
+            }
+            if (!changed) break
+        }
+        return cur
+    }
+
+    private fun List<P>.distinctConsecutive(): List<P> = filterIndexed { k, q -> k == 0 || (q - this[k - 1]).len > 0.5 }
+
     /** Where segments [c]-[d] and [a]-[b] cross, or null. */
     private fun meet(c: P, d: P, a: P, b: P): P? {
         val r = d - c; val s = b - a
@@ -316,14 +394,7 @@ object Autoroute {
             }
         }
         fun lay(u: ElPoint, v: ElPoint, level: RouteLevel, followExisting: Boolean = true) {
-            val a = Cables.end(p, u).first; val b = Cables.end(p, v).first
-            val others = if (followExisting) p.routes.mapNotNull { Cables.plan(p, it) } else emptyList()
-            // a grid round this cable's ends only
-            val g = grid(plan, a to b, rooms)
-            val via = Lines.follow(listOf(a) + route(g, a, b, Cables.normal(p, u), Cables.normal(p, v), Circuits.kindOf(u) != Circuits.Kind.LIGHT && Circuits.kindOf(v) != Circuits.Kind.LIGHT,
-                u.kind == PointKind.BOARD, v.kind == PointKind.BOARD) + b, others, 150.0)
-                .drop(1).dropLast(1)
-            p = PlanOps.addRoute(p, u.id, v.id, via, level); laid++
+            p = PlanOps.addRoute(p, u.id, v.id, viaFor(p, u, v, rooms, followExisting), level); laid++
         }
         fun boardOf(d: ElPoint) = boardFor(plan, d, root, floor)
         val chosen = plan.points.filter { it.id in ids && Circuits.kindOf(it.kind) != null && !connected(it.id) }

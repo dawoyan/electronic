@@ -277,7 +277,7 @@
     <string name="help_general">Կրկնակի հպումն ընտրում է տակինը (պատը տանիքի տակ) և բացում դրա մենյուն։ Երկու մատով՝ շարժել և մեծացնել հատակագիծը։ «Տեսք»-ը վերևում ձախից ընտրում է, թե ինչ ցույց տալ։</string>
     <string name="junction">Բաշխիչ տուփ</string>
     <string name="junction_hint">Այստեղ մալուխները միանում են։ Ջնջեք՝ ճյուղը հանելու համար։</string>
-    <string name="mixed_circuits">Լույսը և վարդակները գնում են տարբեր մալուխներով</string>
+    <string name="mixed_circuits">Լույսը և վարդակները այժմ մեկ գծի վրա են</string>
     <string name="board_lines">Մալուխներ՝ %1$d · %2$s</string>
     <string name="board_lines_title">Մալուխներ այս վահանակից</string>
     <string name="board_lines_none">Այստեղից դեռ մալուխ չկա։ Գծեք «Էլեկտրիկա» → «Մալուխ»-ում՝ սկսելով վահանակից։</string>
@@ -504,4 +504,6 @@
     <string name="earth">Հողանցում</string>
     <string name="room_areas">Սենյակների մակերեսներ (մ²)</string>
     <string name="light_cores">Նոր լուսավորման մալուխներ՝ %1$d լար</string>
+    <string name="pick_source">Աղբյուր</string>
+    <string name="pick_source_hint">Սեղմեք վահանի, բաշխիչ տուփի կամ սարքի վրա, որից սնվի</string>
 </resources>

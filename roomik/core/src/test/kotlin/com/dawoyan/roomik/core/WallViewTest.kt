@@ -145,4 +145,30 @@ class WallViewTest {
         assertEquals(2, after.routes.first { it.from == lamp.id || it.to == lamp.id }.cores)
         assertEquals(3, after.routes.first { it.from == socket.id || it.to == socket.id }.cores)
     }
+
+    @Test fun spikesAreCut() {
+        val p = PlanOps.addRect(empty, 0, 0, 8000, 6000, 200)
+        // out 3 m, across 1 m, back 3 m: nothing in the way, so straight across
+        val spiky = listOf(P(1000.0, 1000.0), P(1000.0, 4000.0), P(2000.0, 4000.0), P(2000.0, 1000.0))
+        val clean = Autoroute.despike(p, spiky)
+        assertEquals(listOf(P(1000.0, 1000.0), P(2000.0, 1000.0)), clean)
+        // a short step beside a wall is kept
+        val step = listOf(P(1000.0, 1000.0), P(1000.0, 1100.0), P(3000.0, 1100.0), P(3000.0, 1000.0))
+        assertEquals(step, Autoroute.despike(p, step))
+    }
+
+    @Test fun aSourcePickedIsReachedAlongTheWalls() {
+        var p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
+        p = PlanOps.addWall(p, 2000, 0, 2000, 3000, 100)
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(1950.0, 2500.0), 500.0)!!
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(3950.0, 2500.0), 500.0)!!
+        p = p.copy(points = p.points + ElPoint(50, PointKind.JUNCTION, 1000, 1500, height = 2550))
+        val s = p.points.first { it.kind == PointKind.SOCKET && it.x > 3000 }
+        val after = PlanOps.setPointSource(p, s.id, 50, RouteLevel.CEILING)
+        val r = after.routes.single()
+        // laid with turns, not a straight diagonal line through the wall
+        assertTrue(r.via.isNotEmpty())
+        val pts = Cables.plan(after, r)!!
+        assertTrue(pts.zipWithNext().all { (a, b) -> kotlin.math.abs(a.x - b.x) < 1 || kotlin.math.abs(a.y - b.y) < 1 })
+    }
 }
