@@ -3587,6 +3587,9 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                             val np = PlanOps.updatePoint(plan, point.copy(volts = if (point.volts == 110) 220 else 110))
                             vm.commit(if (Circuits.toBoard(plan, point.id).isNotEmpty()) Autoroute.rewire(np, point.id, ed.routeLevel, vm.root, vm.floor) else np)
                         }, label = { Text("110 V") }, modifier = Modifier.padding(start = 6.dp))
+                        // with a ground (earth) contact: its cables carry PE, 3 wires; without: 2
+                        if (point.kind == PointKind.SOCKET) FilterChip(point.earth, onClick = { vm.commit(PlanOps.setEarth(plan, point.id, !point.earth)) },
+                            label = { Text("⏚ " + stringResource(R.string.earth)) }, modifier = Modifier.padding(start = 6.dp))
                         // a socket straight from the board (a line of its own) instead of going on from the one before
                         if (point.kind == PointKind.SOCKET) FilterChip(point.ownLine, onClick = {
                             val np = PlanOps.updatePoint(plan, point.copy(ownLine = !point.ownLine))

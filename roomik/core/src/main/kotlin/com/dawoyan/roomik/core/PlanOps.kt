@@ -207,6 +207,12 @@ object PlanOps {
         })
     }
 
+    /** Socket [id] with a ground contact or without: its cables get 3 wires (L, N, PE) or 2 (L, N). */
+    fun setEarth(plan: Plan, id: Int, on: Boolean): Plan = plan.copy(
+        points = plan.points.map { if (it.id == id) it.copy(earth = on) else it },
+        routes = plan.routes.map { r -> if ((r.from == id || r.to == id) && r.cores in 2..3) r.copy(cores = if (on) 3 else 2) else r },
+    )
+
     fun updatePoint(plan: Plan, p: ElPoint): Plan = plan.copy(points = plan.points.map { if (it.id == p.id) p else it })
     fun deletePoint(plan: Plan, id: Int): Plan {
         val p = plan.points.firstOrNull { it.id == id }

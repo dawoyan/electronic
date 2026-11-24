@@ -85,6 +85,8 @@ data class ElPoint(
     val feedMm2: Double = 6.0,
     /** For a board with a [source]: turns of its feed cable on the source's floor (plan mm); empty: the straight way. */
     val feedVia: List<Node> = emptyList(),
+    /** For a socket: it has a ground (earth) contact, so its cables carry PE (3 wires); false: 2 wires, L and N. */
+    val earth: Boolean = true,
 )
 
 /** Where a cable runs between its turns: in the ceiling (just under it) or in the floor. */
