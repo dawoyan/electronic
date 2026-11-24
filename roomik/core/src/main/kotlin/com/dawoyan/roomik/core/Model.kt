@@ -389,6 +389,8 @@ data class Plan(
     val models: List<Model3D> = emptyList(),
     /** Cross-floor power and low-current cables.  Kept only on the root plan. */
     val crossCables: List<CrossCable> = emptyList(),
+    /** Wires in new light cables (3: L, N, PE; 2: L, N), as last set on a light cable; kept on every floor. */
+    val lightCores: Int = 3,
     val schemaVersion: Int = 3,
 ) {
     fun node(id: Int): Node? = nodes.firstOrNull { it.id == id }

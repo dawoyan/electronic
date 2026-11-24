@@ -503,4 +503,5 @@
     <string name="wv_along_cm">From left corner, cm</string>
     <string name="earth">Ground</string>
     <string name="room_areas">Room areas (m²)</string>
+    <string name="light_cores">New light cables: %1$d wires</string>
 </resources>

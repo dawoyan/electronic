@@ -134,4 +134,15 @@ class WallViewTest {
         assertTrue(len < 10000, "cable is ${len} mm on the plan")
         assertTrue(Cables.plan(after, r)!!.all { it.x in -1500.0..5500.0 && it.y in -1500.0..4500.0 })
     }
+
+    @Test fun newLightCablesTakeTheWiresLastSet() {
+        var p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200).copy(lightCores = 2)
+        p = PlanOps.addPoint(p, PointKind.BOARD, P(3950.0, 500.0), 500.0)!!
+        p = PlanOps.addPoint(p, PointKind.LAMP, P(2000.0, 1500.0), 500.0)!!
+        p = PlanOps.addPoint(p, PointKind.SOCKET, P(50.0, 2500.0), 500.0)!!
+        val (after, _) = Autoroute.join(p, p.points.filter { it.kind != PointKind.BOARD }.map { it.id }, RouteLevel.FLOOR)
+        val lamp = after.points.first { it.kind == PointKind.LAMP }; val socket = after.points.first { it.kind == PointKind.SOCKET }
+        assertEquals(2, after.routes.first { it.from == lamp.id || it.to == lamp.id }.cores)
+        assertEquals(3, after.routes.first { it.from == socket.id || it.to == socket.id }.cores)
+    }
 }

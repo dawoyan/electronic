@@ -899,8 +899,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     val pts = pipe.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     pipe.system.layer !in vm.hidden && (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= wallR / ed.scale }
                 }?.let { out += Sel.PipeSel(it.id) }
-                if (ed.electricPickCables && ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) p.routes.firstOrNull { r ->
-                    val pts = routePlan(p, r) ?: return@firstOrNull false
+                if (ed.electricPickCables && ok(Tool.ELECTRIC) && Layer.ELECTRIC !in vm.hidden && (sc == Tool.ELECTRIC || vm.alwaysElectric)) p.routes.lastOrNull { r ->
+                    // cables lying together: the newest one is picked
+                    val pts = routePlan(p, r) ?: return@lastOrNull false
                     (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= wallR / ed.scale }
                 }?.let { out += Sel.RouteSel(it.id) }
                 // a feed cable between boards, on the floor it runs across
@@ -1548,7 +1549,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 val (it, laid) = if (ed.pointKind == PointKind.SOCKET || ed.pointKind == PointKind.APPLIANCE || ed.pointKind == PointKind.LAMP)
                                     Autoroute.join(placed, listOf(placed.points.last().id), ed.routeLevel, vm.root, vm.floor) else placed to 0
                                 if (ed.pointKind == PointKind.LAMP) DebugLog.add("electric: lamp #${placed.points.last().id} routed cables=$laid")
-                                vm.commit(it, before); ed.sel = Sel.PointSel(placed.points.last().id)
+                                vm.commit(it, before)
+                                // the cable just laid to it is picked and in Edit: its turns can be dragged right away
+                                val newId = placed.points.last().id
+                                val laidCable = it.routes.filter { r -> (r.from == newId || r.to == newId) && before.routes.none { o -> o.id == r.id } }.maxByOrNull { r -> r.id }
+                                if (laidCable != null) { ed.sel = Sel.RouteSel(laidCable.id); ed.editRouteId = laidCable.id } else ed.sel = Sel.PointSel(newId)
                                 if (ed.pointKind == PointKind.APPLIANCE) ed.askFor = placed.points.last().id
                                 // the board that will feed it blinks; another can be chosen in its panel
                                 if (ed.pointKind != PointKind.BOARD && it === placed) vm.root?.let { root ->
@@ -3308,8 +3313,19 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                             leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
                         ChipMenu(mm2Text(route.mm2) + " " + stringResource(R.string.mm2), Boards.SIZES.map { mm2Text(it) + " " + stringResource(R.string.mm2) }) {
                             vm.commit(PlanOps.updateRoute(plan, route.copy(mm2 = Boards.SIZES[it]))) }
+                        val lightCoresText = stringResource(R.string.light_cores)
                         ChipMenu("${route.cores} " + stringResource(R.string.wires), Boards.CORES.map { "$it " + stringResource(R.string.wires) }) {
-                            vm.commit(PlanOps.updateRoute(plan, route.copy(cores = Boards.CORES[it]))) }
+                            val c = Boards.CORES[it]
+                            val upd = PlanOps.updateRoute(plan, route.copy(cores = c))
+                            val light = Circuits.Kind.LIGHT in (Circuits.kinds(plan, route.from) + Circuits.kinds(plan, route.to))
+                            val root = vm.root
+                            if (light && c in 2..3 && root != null) {
+                                // a light cable set to 2 or 3 wires: new light cables get as many from now on, on every floor
+                                var nr = root.withFloor(vm.floor, upd)
+                                for (f in nr.levels) nr = nr.withFloor(f, nr.floor(f).copy(lightCores = c))
+                                vm.commitHouse(nr)
+                                if (c != plan.lightCores) ed.toastText = lightCoresText.format(c)
+                            } else vm.commit(upd) }
                         LevelChips(route.level) { vm.commit(PlanOps.updateRoute(plan, route.copy(level = it))) }
                     }
                     IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deleteRoute(plan, route.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }

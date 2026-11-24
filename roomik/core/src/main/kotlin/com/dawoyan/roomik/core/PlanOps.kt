@@ -293,7 +293,7 @@ object PlanOps {
             .filter { r -> !travellers(plan, r) }
         if (joined.isNotEmpty()) return joined.maxOf { it.mm2 } to joined.maxOf { it.cores }
         val kinds = pts.mapNotNull { Circuits.kindOf(it.kind) }.toSet()
-        if (Circuits.Kind.LIGHT in kinds) return 1.5 to 3
+        if (Circuits.Kind.LIGHT in kinds) return 1.5 to plan.lightCores
         val heavy = pts.filter { it.kind == PointKind.APPLIANCE }.maxByOrNull { it.kw }
         return Boards.cableFor(heavy ?: a, if (heavy != null) null else b)
     }
