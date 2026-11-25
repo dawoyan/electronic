@@ -84,7 +84,11 @@ class Mesh(
             val groundY = root.groundMm / 1000f - 0.01f
             // areas set lower than the ground (a dip, a sunken garden) are holes in it; their own floor is lower down
             val dips = if (ground > 0) root.levels.flatMap { j -> root.floor(j).roads.filter { it.closed && it.level < 0 && it.points.size >= 3 } } else emptyList()
-            val groundPieces = if (ground > 0) Terrain.groundPieces(g[0].x, g[0].y, g[2].x, g[2].y, dips.map { d -> d.points.map { P(it.x.toDouble(), it.y.toDouble()) } }) else emptyList()
+            // with the house's ground floor at the ground's own level its rooms' floors are the ground there: none under them,
+            // or the two lie a centimetre apart and flicker
+            val roomsOnGround = if (ground > 0 && root.groundLevel <= 20) Rooms.detect(root.floor(root.groundFloor)).map { it.polygon } else emptyList()
+            val groundPieces = if (ground > 0) Terrain.groundPieces(g[0].x, g[0].y, g[2].x, g[2].y,
+                dips.map { d -> d.points.map { P(it.x.toDouble(), it.y.toDouble()) } } + roomsOnGround) else emptyList()
             for (q in groundPieces) for (i in intArrayOf(0, 2, 1, 0, 3, 2)) v(q[i], groundY, 0f, 1f, 0f, 0x9DB58E)
             val groundVerts = groundPieces.size * 6
             /** How far down (metres, ≤ 0) the dip a thing on the ground at [p] stands in lies; 0 outside any. */
@@ -238,8 +242,11 @@ class Mesh(
                 if (!onSite && (fi != -root.basements.size || low > fi)) for ((a, b, cc) in fill) { v(cc, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(b, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(a, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4) }
                 val c = Palette.floor(r, index)
                 // on the floor standing on the ground, a lowered area under the room takes its floor away there
-                val cutFloor = if (fi == root.groundFloor && dips.isNotEmpty())
-                    Terrain.cut(r.polygon, dips.map { d -> d.points.map { P(it.x.toDouble(), it.y.toDouble()) } }) else null
+                // and yard areas (grass, paving…) lying in the room (a walled yard drawn as a room) show instead of its floor
+                val yardAreas = if (fi == root.groundFloor && ground > 0) root.levels.flatMap { j -> root.floor(j).roads.filter {
+                    it.closed && it.points.size >= 3 && it.level <= 0 && !(it.surface == Surface.GROUND && it.level == 0) } } else emptyList()
+                val cutFloor = if (yardAreas.isNotEmpty())
+                    Terrain.cut(r.polygon, yardAreas.map { d -> d.points.map { P(it.x.toDouble(), it.y.toDouble()) } }) else null
                 if (cutFloor != null) for (q in cutFloor) for (i in intArrayOf(0, 2, 1, 0, 3, 2)) v(q[i], 0f, 0f, 1f, 0f, c)
                 else for ((a, b, cc) in fill) { v(a, 0f, 0f, 1f, 0f, c); v(b, 0f, 0f, 1f, 0f, c); v(cc, 0f, 0f, 1f, 0f, c) }
             }

@@ -444,9 +444,17 @@ fun EditorScreen(vm: AppViewModel) {
         val g = r.groundFloor; val f = r.floor(g)
         var id = (f.stairs.maxOfOrNull { it.id } ?: 0)
         // they stood on the ground: steps from the ground up to the house (set how high the house stands with "Ground −… cm")
-        val moved = site.stairs.map { it.copy(id = ++id, cropped = emptyList(), fromGround = true) }
+        val moved = site.stairs.map { it.copy(id = ++id, cropped = emptyList(), fromGround = r.groundLevel > 0) }
         vm.commitHouse(r.withFloor(g, f.copy(stairs = f.stairs + moved)).withFloor(SITE, site.copy(stairs = emptyList())))
         ed.toastText = stairsMoved
+    }
+    // stairs made "from the ground" while the house stands at the ground's level are one step high: back to a full flight
+    LaunchedEffect(vm.root?.id) {
+        val r = vm.root ?: return@LaunchedEffect
+        if (r.groundLevel > 0) return@LaunchedEffect
+        val g = r.groundFloor; val f = r.floor(g)
+        if (f.stairs.none { it.fromGround }) return@LaunchedEffect
+        vm.commitHouse(r.withFloor(g, f.copy(stairs = f.stairs.map { if (it.fromGround) it.copy(fromGround = false) else it })))
     }
     // opened outside Backyard while left on the ground round the house: the house's floor instead
     LaunchedEffect(vm.root?.id) { if (vm.floor == SITE && ed.category != Tool.YARD) vm.selectFloor(0) }
@@ -1569,10 +1577,10 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 // on the ground round the house: steps up from the ground to the house's ground floor (a porch)
                                 val g = root0.groundFloor; val fl = root0.floor(g)
                                 val withStair = PlanOps.addStair(fl, q.x.roundToInt(), q.y.roundToInt())
-                                val st = withStair.stairs.last().copy(fromGround = true)
+                                val st = withStair.stairs.last().copy(fromGround = root0.groundLevel > 0)
                                 vm.commitHouse(root0.withFloor(g, withStair.copy(stairs = withStair.stairs.dropLast(1) + st)))
                                 vm.selectFloor(g); ed.sel = Sel.StairSel(st.id)
-                                ed.toastText = tx(lang, "Porch stairs: from the ground up to the house", "Крыльцо: лестница с земли в дом", "Աստիճաններ գետնից տուն")
+                                if (root0.groundLevel > 0) ed.toastText = tx(lang, "Porch stairs: from the ground up to the house", "Крыльцо: лестница с земли в дом", "Աստիճաններ գետնից տուն")
                             } else {
                                 val added = PlanOps.addStair(before, q.x.roundToInt(), q.y.roundToInt())
                                 // put outside the house on the floor standing on the ground: steps from the ground up to it

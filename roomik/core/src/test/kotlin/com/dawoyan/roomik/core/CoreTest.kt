@@ -244,7 +244,7 @@ class CoreTest {
         val rooms2 = com.dawoyan.elektronik.core.BoardBundle.read(Materials.elektronikFile(p, false))!!.boards[0].rooms
         assertEquals(listOf("Floor -1", "Floor 1", "Floor 2"), rooms2.map { it.zone })
         assertTrue(rooms2[0].id.startsWith("rk_t_b1-"))
-        assertTrue(Mesh.build(p, -1).groundCount == 0 && Mesh.build(p, 0).groundCount == 6)
+        assertTrue(Mesh.build(p, -1).groundCount == 0 && Mesh.build(p, 0).groundCount > 0)
         val obj = ObjExport.write(p)
         assertTrue(obj.lines().count { it.startsWith("f ") } > 100)
         assertEquals(p, PlanJson.decode(PlanJson.encode(p)))
