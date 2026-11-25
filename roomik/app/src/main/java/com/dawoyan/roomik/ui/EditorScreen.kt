@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitScreen
@@ -972,10 +974,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 // roads, paving and grass lie on the ground: anything built on them (stairs, walls, pillars…) is picked first
                 // In Backyard, accessories (trees, grill…) sit above the ground area and get the first tap.
                 val yardAccessoryAtTap = sc == Tool.YARD && p.models.any { it.yard != null && Models.covers(it, w) }
-                if ((ok(Tool.ROAD) || sc == Tool.YARD) && !yardAccessoryAtTap) p.roads.lastOrNull { r ->
+                // every area under the finger, the one on top first (a double tap steps down to the next)
+                if ((ok(Tool.ROAD) || sc == Tool.YARD) && !yardAccessoryAtTap) p.roads.filter { r ->
                     val pts = r.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     (r.closed && Geo.inside(w, pts)) || (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) }
-                }?.let { out += Sel.RoadSel(it.id) }
+                }.reversed().forEach { out += Sel.RoadSel(it.id) }
                 if (ok(Tool.PLACE)) p.places.firstOrNull { (P(it.x.toDouble(), it.y.toDouble()) - w).len <= nodeR * 1.5 / ed.scale }?.let { out += Sel.PlaceSel(it.id) }
                 if (ok(Tool.PLATFORM)) p.platforms.lastOrNull { Platforms.covers(it, w) }?.let { out += Sel.PlatformSel(it.id) }
                 if (ok(Tool.ROOM)) Rooms.detect(p).firstOrNull { Geo.inside(w, it.polygon) }?.let { out += Sel.RoomSel(it.anchor) }
@@ -3991,6 +3994,12 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                             }, label = { Text(stringResource(R.string.simplify)) })
                         }
                     }
+                    // drawn under the others / over them (and picked by a tap last / first)
+                    val others = plan.roads.filter { it.id != road.id }
+                    IconButton(onClick = { vm.commit(plan.copy(roads = listOf(road) + others)) }, enabled = plan.roads.firstOrNull()?.id != road.id) {
+                        Icon(Icons.Default.VerticalAlignBottom, tr("To back", "Назад", "Հետ")) }
+                    IconButton(onClick = { vm.commit(plan.copy(roads = others + road)) }, enabled = plan.roads.lastOrNull()?.id != road.id) {
+                        Icon(Icons.Default.VerticalAlignTop, tr("To front", "Вперёд", "Առաջ")) }
                     IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deleteRoad(plan, road.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
                 opening != null && opening.kind == OpeningKind.GATE -> {
