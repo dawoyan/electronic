@@ -4,6 +4,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -93,4 +97,42 @@ fun androidx.compose.ui.Modifier.hScroll(): androidx.compose.ui.Modifier {
         if (st.value > 0) mark(r + 1f, true)
         if (st.value < st.maxValue) mark(size.width - r - 1f, false)
     }).horizontalScroll(st)
+}
+
+/** Text written in the code in the three languages of the app: [en], [ru] (and [hy], else English) by [lang]. */
+fun tx(lang: String, en: String, ru: String, hy: String? = null): String = when (lang) { "ru" -> ru; "hy" -> hy ?: en; else -> en }
+
+/** The same in a composable: by the language shown. */
+@androidx.compose.runtime.Composable
+fun tr(en: String, ru: String, hy: String? = null): String = tx(language(), en, ru, hy)
+
+/** The languages the app can be shown in: "" follows the phone. */
+val LANGUAGES = listOf("" to "🌐 System / Системный", "en" to "English", "ru" to "Русский", "hy" to "Հայերեն")
+
+/** Choose the app's language; the screen opens again in it (the plan stays as it is). */
+@androidx.compose.runtime.Composable
+fun LanguageDialog(onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = context.getSharedPreferences("roomik", android.content.Context.MODE_PRIVATE)
+    val cur = prefs.getString("lang", "").orEmpty()
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("Language", "Язык", "Լեզու")) }, text = {
+        androidx.compose.foundation.layout.Column {
+            for ((code, name) in LANGUAGES) androidx.compose.foundation.layout.Row(
+                androidx.compose.ui.Modifier.fillMaxWidth().clickable {
+                    onDismiss()
+                    if (code != cur) { prefs.edit().putString("lang", code).apply(); (context as? android.app.Activity)?.recreate() }
+                }.padding(vertical = 10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(code == cur, null)
+                Text(name, androidx.compose.ui.Modifier.padding(start = 8.dp))
+            }
+        }
+    }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+}
+
+/** 🌐 in a top bar: the app's language. */
+@androidx.compose.runtime.Composable
+fun LanguageButton() {
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.material3.IconButton(onClick = { open = true }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Language, tr("Language", "Язык", "Լեզու")) }
+    if (open) LanguageDialog { open = false }
 }

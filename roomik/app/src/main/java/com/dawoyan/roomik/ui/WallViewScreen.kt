@@ -96,6 +96,7 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
     val tm = rememberTextMeasurer()
     val accent = MaterialTheme.colorScheme.primary
     val from = faceSideName(plan, face)
+    val cmUnit = stringResource(R.string.cm)
     // names of the things standing at the wall (a cabinet, a radiator…)
     val thingNames = view.shapes.filter { it.part == WallView.Part.THING }.map { it.name }.distinct().associateWith { itemName(it) }
 
@@ -189,7 +190,7 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                     }
                 }) {
                     val fr = frame(size.width, size.height, face, density, zoom, pan)
-                    drawWallView(this, plan, fr, view, tags, picked, accent, tm, opened, wallLabels.value, thingNames)
+                    drawWallView(this, plan, fr, view, tags, picked, accent, tm, opened, wallLabels.value, thingNames, cmUnit)
                 }
                 // the picked device: its height and place typed in cm, then the same settings as on the plan
                 val pd = picked?.let { id -> view.devices.firstOrNull { it.point.id == id } }
@@ -260,7 +261,7 @@ private fun frame(w: Float, h: Float, f: WallView.Face, density: Float, zoom: Fl
 }
 
 private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.View, tags: Map<Int, String>, picked: Int?, accent: Color,
-    tm: androidx.compose.ui.text.TextMeasurer, opened: Int? = null, labels: Boolean = true, thingNames: Map<String, String> = emptyMap()) = with(ds) {
+    tm: androidx.compose.ui.text.TextMeasurer, opened: Int? = null, labels: Boolean = true, thingNames: Map<String, String> = emptyMap(), unitCm: String = "cm") = with(ds) {
     val f = v.face
     val dp = density
     val ink = Color(0xFF3A3F4B)
@@ -278,7 +279,7 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
         drawText(t, topLeft = Offset(o.x - t.size.width - 4 * dp, o.y - t.size.height / 2))
     }
     // its length under it
-    val lt = tm.measure(cm(f.length) + " cm", small)
+    val lt = tm.measure(cm(f.length) + " " + unitCm, small)
     drawText(lt, topLeft = Offset((tl.x + br.x - lt.size.width) / 2, br.y + 6 * dp))
     // doors and windows
     for (h in v.holes) {

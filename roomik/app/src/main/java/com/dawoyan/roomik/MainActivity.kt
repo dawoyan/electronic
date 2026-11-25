@@ -20,6 +20,15 @@ import com.dawoyan.roomik.ui.View3DScreen
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
+    /** The language chosen in the app (🌐) instead of the phone's, when one is. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val lang = newBase.getSharedPreferences("roomik", MODE_PRIVATE).getString("lang", "").orEmpty()
+        if (lang.isEmpty()) { super.attachBaseContext(newBase); return }
+        val cfg = android.content.res.Configuration(newBase.resources.configuration)
+        cfg.setLocale(java.util.Locale.forLanguageTag(lang))
+        super.attachBaseContext(newBase.createConfigurationContext(cfg))
+    }
+
     /** A link from elektronik: roomik://open?plan=<plan id>&room=<room id>. */
     private fun take(intent: Intent?) {
         val uri = intent?.data ?: return

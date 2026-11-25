@@ -32,6 +32,7 @@ object SchemaPdf {
 
     fun write(context: Context, root: Plan, out: OutputStream) {
         val s = context.resources
+        unitCm = s.getString(R.string.cm)
         val doc = PdfDocument()
         var pageNo = 1
         val rows = ArrayList<Array<String>>() // tag, floor, size, name, from → to, length
@@ -122,6 +123,8 @@ object SchemaPdf {
     })
 
     /** Wall [v] seen straight on, fitted into [box]: heights on the left, length under it. */
+    private var unitCm = "cm"
+
     private fun elevation(c: Canvas, plan: Plan, v: WallView.View, tags: Map<Int, String>, box: RectF) {
         val f = v.face
         val k = minOf((box.width() - 30f) / f.length.toFloat(), (box.height() - 20f) / f.height.toFloat())
@@ -138,7 +141,7 @@ object SchemaPdf {
             c.drawLine(x(0.0), y(z.toDouble()), x(f.length), y(z.toDouble()), PlanPdf.paint(0x22000000, stroke = 0.3f))
             c.drawText(cm(z.toDouble()), x(0.0) - 3f, y(z.toDouble()) + 2f, PlanPdf.paint(Color.DKGRAY, 6f).apply { textAlign = Paint.Align.RIGHT })
         }
-        c.drawText(cm(f.length) + " cm", (x(0.0) + x(f.length)) / 2, y(0.0) + 10f, PlanPdf.paint(Color.DKGRAY, 7f).apply { textAlign = Paint.Align.CENTER })
+        c.drawText(cm(f.length) + " " + unitCm, (x(0.0) + x(f.length)) / 2, y(0.0) + 10f, PlanPdf.paint(Color.DKGRAY, 7f).apply { textAlign = Paint.Align.CENTER })
         for (h in v.holes) {
             val r = RectF(x(h.u0), y(h.z1), x(h.u1), y(h.z0))
             c.drawRect(r, PlanPdf.paint(if (h.opening.kind == OpeningKind.WINDOW) 0xFFCFE6F5.toInt() else Color.WHITE))

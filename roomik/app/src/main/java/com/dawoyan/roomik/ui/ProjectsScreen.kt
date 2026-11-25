@@ -60,7 +60,7 @@ fun ProjectsScreen(vm: AppViewModel) {
     val copy = stringResource(R.string.copy_suffix)
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.plans)) }) },
+        topBar = { TopAppBar(title = { Text(stringResource(R.string.plans)) }, actions = { LanguageButton() }) },
         floatingActionButton = {
             FloatingActionButton(onClick = { creating = true }) { Icon(Icons.Default.Add, stringResource(R.string.new_plan)) }
         },

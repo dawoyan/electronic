@@ -633,6 +633,8 @@ fun EditorScreen(vm: AppViewModel) {
                     IconButton(onClick = { vm.screen = Screen.MATERIALS }) { Icon(Icons.Default.ShoppingCart, stringResource(R.string.materials)) }
                     Box {
                         var menu by remember { mutableStateOf(false) }
+                        var langOpen by remember { mutableStateOf(false) }
+                        if (langOpen) LanguageDialog { langOpen = false }
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.fit)) }, leadingIcon = { Icon(Icons.Default.FitScreen, null) }, onClick = { menu = false; ed.fit(plan) })
@@ -642,6 +644,7 @@ fun EditorScreen(vm: AppViewModel) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.export_3d)) }, onClick = { menu = false; exports.obj() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.export_for_ai)) }, onClick = { menu = false; exports.aiPlan() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.copy_diagnostics)) }, onClick = { menu = false; DebugLog.copyLastFiveMinutes(toastContext) })
+                            DropdownMenuItem(text = { Text("🌐 " + tr("Language", "Язык", "Լեզու")) }, onClick = { menu = false; langOpen = true })
                             DropdownMenuItem(text = { Text(stringResource(R.string.add_floor)) }, onClick = { menu = false; ed.sel = null; vm.addFloor() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.add_basement)) }, onClick = { menu = false; ed.sel = null; vm.addBasement() })
                             if (vm.floor != 0 && vm.floor != SITE) DropdownMenuItem(text = { Text(stringResource(R.string.delete_floor, floorName(vm.floor, vm.root))) }, onClick = { menu = false; ed.sel = null; vm.deleteFloor() })
@@ -1383,9 +1386,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 if (after != root) {
                                     vm.commitHouse(after)
                                     DebugLog.add("cross cable: $fromFloor#$fromId → ${vm.floor}#${h.id}, ${ed.crossCable}/${ed.crossLevel}")
-                                    ed.sel = h; ed.toastText = "Cross-floor cable added"
-                                } else ed.toastText = if (ed.crossCable == CommCable.POWER) "Power cable needs a board, junction box, or riser at both ends."
-                                else "Communication cable needs low-current boards or communications boxes at both ends."
+                                    ed.sel = h; ed.toastText = tx(lang, "Cross-floor cable added", "Кабель между этажами добавлен", "Հարկերի միջև մալուխն ավելացված է")
+                                } else ed.toastText = if (ed.crossCable == CommCable.POWER) tx(lang, "Power cable needs a board, junction box, or riser at both ends.", "Силовому кабелю нужен щит, распаечная коробка или стояк на обоих концах.", "Ուժային մալուխին երկու ծայրում պետք է վահան, բաշխիչ տուփ կամ ուղղաձիգ")
+                                else tx(lang, "Communication cable needs low-current boards or communications boxes at both ends.", "Слаботочному кабелю нужны слаботочные щиты или коробки на обоих концах.", "Թույլ հոսանքի մալուխին երկու ծայրում պետք են թույլ հոսանքի վահաններ կամ տուփեր")
                             }
                             ed.crossFrom = null; ed.crossPickFloor = false
                         }
@@ -1404,7 +1407,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             before.points.firstOrNull { it.id == h.id }?.let { it.kind != PointKind.BOARD && it.kind != PointKind.RISER } == true -> {
                             ed.sourcePickFrom = h.id; ed.sourcePickTo = null; ed.sel = h; ed.linking = null
                             DebugLog.add("electric: load #${h.id} select source")
-                            ed.toastText = "Tap the device that feeds this load, then confirm."
+                            ed.toastText = tx(lang, "Tap the device that feeds this load.", "Нажмите на устройство, от которого питается эта нагрузка.", "Սեղմեք այն սարքի վրա, որից սնվում է այս բեռը։")
                         }
                         ed.scope == Tool.ELECTRIC && ed.sourcePickFrom != null && h is Sel.PointSel && h.id != ed.sourcePickFrom -> {
                             // the source tapped: its cable laid at once, the way other cables go (undo takes it back)
@@ -1792,7 +1795,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             drawPath(pth, if (rd.level < 0) Color(0x33000000) else Color(0x40FFFFFF))
             drawPath(pth, Color(0xFF5A4632), style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 7f))))
             val c = Offset(pts.map { it.x }.average().toFloat(), pts.map { it.y }.average().toFloat())
-            label(tm, (if (rd.level < 0) "↓ " else "↑ ") + levelText(rd.level) + " cm", c, TextStyle(fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xCC5A4632))
+            label(tm, (if (rd.level < 0) "↓ " else "↑ ") + levelText(rd.level) + " " + tx(lang, "cm", "см", "սմ"), c, TextStyle(fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xCC5A4632))
         }
         for (i in if (Layer.FURNITURE in vm.hidden) emptyList() else plan.items) {
             if (!itemShown(vm, ed, i)) continue
@@ -2749,8 +2752,11 @@ fun mm2Color(mm2: Double): Color = Color(when {
 
 @Composable
 fun itemName(id: String): String {
-    val network = mapOf("router" to "Router", "network_switch" to "Network switch", "access_point" to "Wi‑Fi access point", "modem_ont" to "Modem / ONT",
-        "patch_panel" to "Patch panel", "network_rack" to "Network rack", "server_nas" to "Server / NAS", "nvr" to "NVR", "ip_camera" to "IP camera", "network_outlet" to "Network outlet")
+    val network = mapOf("router" to tr("Router", "Роутер", "Երթուղիչ"), "network_switch" to tr("Network switch", "Сетевой коммутатор", "Ցանցային կոմուտատոր"),
+        "access_point" to tr("Wi‑Fi access point", "Точка доступа Wi‑Fi", "Wi‑Fi կետ"), "modem_ont" to tr("Modem / ONT", "Модем / ONT", "Մոդեմ / ONT"),
+        "patch_panel" to tr("Patch panel", "Патч-панель", "Պատչ-վահանակ"), "network_rack" to tr("Network rack", "Сетевой шкаф", "Ցանցային պահարան"),
+        "server_nas" to tr("Server / NAS", "Сервер / NAS", "Սերվեր / NAS"), "nvr" to "NVR", "ip_camera" to tr("IP camera", "IP-камера", "IP տեսախցիկ"),
+        "network_outlet" to tr("Network outlet", "Сетевая розетка", "Ցանցային վարդակ"))
     network[id]?.let { return it }
     return stringResource(when (id) {
     "bed" -> R.string.f_bed; "bed1" -> R.string.f_bed1; "sofa" -> R.string.f_sofa; "armchair" -> R.string.f_armchair
@@ -2763,8 +2769,8 @@ fun itemName(id: String): String {
 
 @Composable
 fun pointName(kind: PointKind): String = when (kind) {
-    PointKind.LOW_CURRENT_BOARD -> "Low-current board"
-    PointKind.LOW_CURRENT_BOX -> "Communications box"
+    PointKind.LOW_CURRENT_BOARD -> tr("Low-current board", "Слаботочный щит", "Թույլ հոսանքի վահան")
+    PointKind.LOW_CURRENT_BOX -> tr("Communications box", "Слаботочная коробка", "Թույլ հոսանքի տուփ")
     else -> stringResource(when (kind) {
         PointKind.SOCKET -> R.string.socket; PointKind.SWITCH -> R.string.switch_; PointKind.LAMP -> R.string.lamp; PointKind.BOARD -> R.string.board
         PointKind.APPLIANCE -> R.string.appliance; PointKind.RISER -> R.string.riser; PointKind.JUNCTION -> R.string.junction
@@ -2895,7 +2901,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
         if (load == null || source == null) { ed.sourcePickFrom = null; ed.sourcePickTo = null }
         else AlertDialog(
             onDismissRequest = { ed.sourcePickFrom = null; ed.sourcePickTo = null },
-            title = { Text("Set source") },
+            title = { Text(tr("Set source", "Источник питания", "Սնուցման աղբյուր")) },
             text = { Text("${pointName(load.kind)} #${load.id} will be fed by ${pointName(source.kind)} #${source.id}.") },
             confirmButton = { TextButton(onClick = {
                 val after = PlanOps.setPointSource(plan, load.id, source.id, ed.routeLevel)
@@ -2912,14 +2918,14 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
         if (root == null || from == null) ed.crossPickFloor = false
         else AlertDialog(
             onDismissRequest = { ed.crossPickFloor = false; ed.crossFrom = null },
-            title = { Text("Cross-floor cable") },
+            title = { Text(tr("Cross-floor cable", "Кабель между этажами", "Հարկերի միջև մալուխ")) },
             text = {
                 Column {
-                    Text("Choose the floor containing the other board or communications box.")
+                    Text(tr("Choose the floor containing the other board or communications box.", "Выберите этаж, где второй щит или слаботочная коробка.", "Ընտրեք հարկը, որտեղ է մյուս վահանը կամ տուփը։"))
                     for (f in root.floorRange.filter { it != from.first }) TextButton(onClick = {
                         ed.crossPickFloor = false
                         vm.selectFloor(f)
-                        ed.toastText = "Tap the other board or communications box."
+                        ed.toastText = tx(lang, "Tap the other board or communications box.", "Нажмите на второй щит или слаботочную коробку.", "Սեղմեք մյուս վահանի կամ տուփի վրա։")
                     }) { Text(floorName(f, root)) }
                 }
             },
@@ -3143,20 +3149,20 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
             title = { Text(Boards.name(me, ru)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Source: " + (source?.let { Boards.name(it, ru) } ?: stringResource(R.string.board_mains)), style = MaterialTheme.typography.bodyMedium)
-                    Text("Loads", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+                    Text(tr("Source: ", "Питание: ", "Սնուցում՝ ") + (source?.let { Boards.name(it, ru) } ?: stringResource(R.string.board_mains)), style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("Loads", "Нагрузки", "Բեռներ"), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
                     val rooms = sent?.rooms.orEmpty().filter { it.loads.isNotEmpty() }
-                    if (rooms.isEmpty()) Text("No loads assigned to this board.")
+                    if (rooms.isEmpty()) Text(tr("No loads assigned to this board.", "К этому щиту не подключены нагрузки.", "Այս վահանին բեռներ միացված չեն։"))
                     for (room in rooms) {
-                        Text(room.name.ifBlank { room.zone.ifBlank { "Area" } }, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge)
+                        Text(room.name.ifBlank { room.zone.ifBlank { tr("Area", "Зона", "Տարածք") } }, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge)
                         for (load in room.loads) {
-                            val kind = when (load.kind) { com.dawoyan.elektronik.core.LoadKind.LIGHTS -> "Lights"; com.dawoyan.elektronik.core.LoadKind.SOCKETS -> "Sockets"; else -> "Load" }
+                            val kind = when (load.kind) { com.dawoyan.elektronik.core.LoadKind.LIGHTS -> tr("Lights", "Освещение", "Լուսավորություն"); com.dawoyan.elektronik.core.LoadKind.SOCKETS -> tr("Sockets", "Розетки", "Վարդակներ"); else -> "Load" }
                             Text("• " + (load.name.takeIf { it.isNotBlank() }?.let { "$kind · $it" } ?: kind) + " ×${load.count}")
                         }
                     }
-                    Text("Cable lengths", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+                    Text(tr("Cable lengths", "Длины кабелей", "Մալուխների երկարություններ"), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
                     for (line in bom.lines) Text("${line.name}: ${num(line.meters, 1)} m")
-                    Text("Subtotal: ${num(bom.lines.sumOf { it.meters }, 1)} m", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge)
+                    Text(tr("Subtotal: ", "Итого: ", "Ընդամենը՝ ") + "${num(bom.lines.sumOf { it.meters }, 1)} m", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge)
                     for (c in bom.cables) Text("${c.cores}×${mm2Text(c.mm2)} mm²: ${num(c.net, 1)} m net · ${c.meters} m with reserve")
                 }
             },
@@ -3173,12 +3179,12 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
         onDismiss = { editBoardName = false }) { t -> editBoardName = false; vm.commit(PlanOps.updatePoint(plan, point.copy(name = t.trim()))) }
     if (ed.electricPickDialog) AlertDialog(
         onDismissRequest = { ed.electricPickDialog = false },
-        title = { Text("Select electrical items") },
+        title = { Text(tr("Select electrical items", "Что выбирать в электрике", "Ինչ ընտրել էլեկտրիկայում")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Leave checked only the kinds you want to select.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("Leave checked only the kinds you want to select.", "Оставьте отмеченными только то, что нужно выбирать.", "Թողեք նշված միայն այն, ինչ պետք է ընտրել։"), style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().clickable { ed.electricPickCables = !ed.electricPickCables }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(ed.electricPickCables, null); Text("Cables")
+                    Checkbox(ed.electricPickCables, null); Text(tr("Cables", "Кабели", "Մալուխներ"))
                 }
                 for (kind in PointKind.entries) Row(Modifier.fillMaxWidth().clickable {
                     ed.electricPickKinds = if (kind in ed.electricPickKinds) ed.electricPickKinds - kind else ed.electricPickKinds + kind
@@ -3253,9 +3259,8 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     }
                     else -> {
                         // indoors (furniture by group) or the yard (canopies, gazebo…), chosen here; the ground opens on the yard
-                        val outside = rowTool == Tool.YARD || ed.outdoor ?: (vm.floor == SITE)
-                        FilterChip(!outside, onClick = { ed.outdoor = false; ed.yardKind = null }, label = { Text("🛋 " + stringResource(R.string.tool_interior)) })
-                        FilterChip(outside, onClick = { ed.outdoor = true; ed.itemKind = null }, label = { Text("🌳 " + stringResource(R.string.yard)) })
+                        // Interior has the house's things, Backyard the yard's: each menu its own, no switching between them
+                        val outside = rowTool == Tool.YARD
                         // Keep the primary Backyard action at the start of the row; it must never be hidden after assets.
                         if (rowTool == Tool.YARD) FilterChip(ed.tool == Tool.YARD && ed.roadArea, onClick = {
                             finishDrawing(vm, ed)
@@ -3379,7 +3384,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     // the cable itself: wire cross-section and how many wires
                     PropsRow(Modifier) {
                         FilterChip(ed.editRouteId == route.id, onClick = { ed.editRouteId = if (ed.editRouteId == route.id) null else route.id },
-                            label = { Text(if (ed.editRouteId == route.id) "Editing" else "Edit") }, leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
+                            label = { Text(if (ed.editRouteId == route.id) tr("Editing", "Правка", "Խմբագրում") else tr("Edit", "Править", "Խմբագրել")) }, leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
                         // the line's number on its board (set it, or leave it numbered in order); the name is optional
                         val lineNo = remember(plan) { Circuits.numbers(plan) }[route.id]
                         AssistChip(onClick = { editLineNo = true }, label = { Text("№ " + (lineNo?.toString() ?: "–")) })
@@ -3614,17 +3619,17 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     Text(pointTitle, style = MaterialTheme.typography.titleSmall)
                     if (CrossCables.endpoint(point) && vm.root != null) {
                         fun cableName(c: CommCable) = when (c) {
-                            CommCable.POWER -> "Power"; CommCable.CAT5E -> "Cat5e"; CommCable.CAT6 -> "Cat6"; CommCable.CAT6A -> "Cat6A"
-                            CommCable.FIBER -> "Fiber"; CommCable.COAX -> "Coax"; CommCable.ALARM -> "Alarm"; CommCable.INTERCOM -> "Intercom"
+                            CommCable.POWER -> tx(lang, "Power", "Силовой", "Ուժային"); CommCable.CAT5E -> "Cat5e"; CommCable.CAT6 -> "Cat6"; CommCable.CAT6A -> "Cat6A"
+                            CommCable.FIBER -> tx(lang, "Fiber", "Оптика", "Օպտիկա"); CommCable.COAX -> "Coax"; CommCable.ALARM -> tx(lang, "Alarm", "Сигнализация", "Ազդանշան"); CommCable.INTERCOM -> tx(lang, "Intercom", "Домофон", "Դոմոֆոն")
                         }
                         PropsRow(Modifier.padding(start = 8.dp)) {
-                            ChipMenu("↕ " + when (ed.crossLevel) { CrossLevel.CEILING -> "Ceiling"; CrossLevel.FLOOR -> "Floor"; CrossLevel.WALL -> "Wall" },
-                                listOf("Ceiling", "Floor", "Wall")) { ed.crossLevel = CrossLevel.entries[it] }
+                            ChipMenu("↕ " + when (ed.crossLevel) { CrossLevel.CEILING -> tr("Ceiling", "Потолок", "Առաստաղ"); CrossLevel.FLOOR -> tr("Floor", "Пол", "Հատակ"); CrossLevel.WALL -> tr("Wall", "Стена", "Պատ") },
+                                listOf(tr("Ceiling", "Потолок", "Առաստաղ"), tr("Floor", "Пол", "Հատակ"), tr("Wall", "Стена", "Պատ"))) { ed.crossLevel = CrossLevel.entries[it] }
                             ChipMenu(cableName(ed.crossCable), CommCable.entries.map(::cableName)) { ed.crossCable = CommCable.entries[it] }
                             AssistChip(onClick = {
                                 if (point.kind in setOf(PointKind.LOW_CURRENT_BOARD, PointKind.LOW_CURRENT_BOX) && ed.crossCable == CommCable.POWER) ed.crossCable = CommCable.CAT6
                                 ed.crossFrom = vm.floor to point.id; ed.crossPickFloor = true
-                            }, label = { Text("↕ Other floor") })
+                            }, label = { Text("↕ " + tr("Other floor", "Другой этаж", "Այլ հարկ")) })
                         }
                     }
                     if (point.kind == PointKind.JUNCTION) {
@@ -3644,7 +3649,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                         val ownBom = Materials.boardBom(root, me, lang == "ru")
                         val ownProject = com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(root, me, lang == "ru"))
                         val ownLoads = ownProject?.rooms.orEmpty().sumOf { room -> room.loads.sumOf { it.count } }
-                        Text("Loads: $ownLoads · Cable: ${num(ownBom.lines.sumOf { it.meters }, 1)} m", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("Loads", "Нагрузки", "Բեռներ") + ": $ownLoads · " + tr("Cable", "Кабель", "Մալուխ") + ": ${num(ownBom.lines.sumOf { it.meters }, 1)} m", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         PropsRow(Modifier.padding(start = 8.dp)) {
                             // board settings: where it is fed from (the mains or another board) and the feed cable
                             val src = Boards.all(root).firstOrNull { it.key == point.source }
@@ -3654,7 +3659,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                                 leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
                             AssistChip(onClick = { editBoardNum = true }, label = { Text("№ " + (if (point.num > 0) point.num else (me?.index ?: 0) + 1)) }, modifier = Modifier.padding(start = 6.dp))
                             BoardLinesChip(plan, point)
-                            AssistChip(onClick = { boardLoads = true }, label = { Text("Loads · ${Materials.boardBom(root, me, lang == "ru").lines.size}") }, modifier = Modifier.padding(start = 6.dp))
+                            AssistChip(onClick = { boardLoads = true }, label = { Text(tr("Loads", "Нагрузки", "Բեռներ") + " · ${Materials.boardBom(root, me, lang == "ru").lines.size}") }, modifier = Modifier.padding(start = 6.dp))
                             me?.let { m -> AssistChip(onClick = { boardExports.sendBoard(m) }, label = { Text("⇢ elektronik") }, modifier = Modifier.padding(start = 6.dp)) }
                             AssistChip(onClick = { editPoint = true }, label = { Text("↕ " + cm(point.height.toDouble())) }, modifier = Modifier.padding(start = 6.dp))
                         }
@@ -3912,13 +3917,13 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                                 val x = selected.map { road.points[it].x }.average().roundToInt()
                                 val points = road.points.mapIndexed { i, p -> if (i in selected) p.copy(x = x) else p }
                                 vm.commit(PlanOps.updateRoad(plan, road.copy(points = points)))
-                            }, label = { Text("↕ Align") })
+                            }, label = { Text("↕ " + tr("Align", "Выровнять", "Հավասարեցնել")) })
                             AssistChip(onClick = {
                                 if (selected.size < 2) return@AssistChip
                                 val y = selected.map { road.points[it].y }.average().roundToInt()
                                 val points = road.points.mapIndexed { i, p -> if (i in selected) p.copy(y = y) else p }
                                 vm.commit(PlanOps.updateRoad(plan, road.copy(points = points)))
-                            }, label = { Text("↔ Align") })
+                            }, label = { Text("↔ " + tr("Align", "Выровнять", "Հավասարեցնել")) })
                             AssistChip(onClick = {
                                 if (selected.isEmpty()) return@AssistChip
                                 val pts = road.points
@@ -4020,7 +4025,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
             vm.commit(if (all) PlanOps.setAllHeights(plan, point.kind, mm) else PlanOps.updatePoint(plan, point.copy(height = mm)))
         }
     }
-    if (editSwitchLabel && point?.kind == PointKind.SWITCH) TextDialog("Switch label", "Optional label", point.name, onDismiss = { editSwitchLabel = false }) { text ->
+    if (editSwitchLabel && point?.kind == PointKind.SWITCH) TextDialog(tr("Switch label", "Метка выключателя", "Անջատիչի պիտակ"), tr("Optional label", "Метка (необязательно)", "Պիտակ (ըստ ցանկության)"), point.name, onDismiss = { editSwitchLabel = false }) { text ->
         editSwitchLabel = false
         vm.commit(PlanOps.updatePoint(plan, point.copy(name = text.trim())))
         DebugLog.add("electric: switch #${point.id} label=${text.trim().ifBlank { "none" }}")

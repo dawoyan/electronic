@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import com.dawoyan.roomik.AppViewModel
 import com.dawoyan.roomik.R
 import com.dawoyan.roomik.core.Materials
@@ -99,19 +100,19 @@ fun rememberExports(vm: AppViewModel): Exports {
         val outgoing = plan?.let { com.dawoyan.elektronik.core.Roomik.singleBoard(Materials.elektronikBoardFile(it, b, ru)) }
         AlertDialog(
             onDismissRequest = { boardToExport = null },
-            title = { Text("Export board: " + Boards.name(b, ru)) },
+            title = { Text(tr("Export board: ", "Отправить щит: ", "Ուղարկել վահանը՝ ") + Boards.name(b, ru)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Only this selected board will be sent. Its feeder is not exported.")
+                    Text(tr("Only this selected board will be sent. Its feeder is not exported.", "Будет отправлен только этот щит. Его питающая линия не отправляется.", "Կուղարկվի միայն այս վահանը։ Նրա սնուցման գիծը չի ուղարկվում։"))
                     val rooms = outgoing?.rooms.orEmpty()
-                    if (rooms.none { it.loads.isNotEmpty() }) Text("No loads on this board.", Modifier.padding(top = 8.dp))
+                    if (rooms.none { it.loads.isNotEmpty() }) Text(tr("No loads on this board.", "На этом щите нет нагрузок.", "Այս վահանի վրա բեռներ չկան։"), Modifier.padding(top = 8.dp))
                     for (room in rooms.filter { it.loads.isNotEmpty() }) {
-                        Text(room.name.ifBlank { room.zone.ifBlank { "Area" } }, Modifier.padding(top = 10.dp))
+                        Text(room.name.ifBlank { room.zone.ifBlank { tr("Area", "Зона", "Տարածք") } }, Modifier.padding(top = 10.dp))
                         for (load in room.loads) {
                             val type = when (load.kind) {
-                                com.dawoyan.elektronik.core.LoadKind.LIGHTS -> "Lights"
-                                com.dawoyan.elektronik.core.LoadKind.SOCKETS -> "Sockets"
-                                else -> "Load"
+                                com.dawoyan.elektronik.core.LoadKind.LIGHTS -> tr("Lights", "Освещение", "Լուսավորություն")
+                                com.dawoyan.elektronik.core.LoadKind.SOCKETS -> tr("Sockets", "Розетки", "Վարդակներ")
+                                else -> tr("Load", "Нагрузка", "Բեռ")
                             }
                             val name = load.name.takeIf { it.isNotBlank() }?.let { "$type · $it" } ?: type
                             Text("• $name ×${load.count}", Modifier.padding(start = 8.dp, top = 2.dp))
@@ -119,8 +120,8 @@ fun rememberExports(vm: AppViewModel): Exports {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { boardToExport = null; sendExactBoard(b) }) { Text("Export") } },
-            dismissButton = { TextButton(onClick = { boardToExport = null }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { boardToExport = null; sendExactBoard(b) }) { Text(tr("Export", "Отправить", "Ուղարկել")) } },
+            dismissButton = { TextButton(onClick = { boardToExport = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     return Exports(
