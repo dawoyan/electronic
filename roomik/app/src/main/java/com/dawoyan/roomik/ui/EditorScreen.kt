@@ -912,12 +912,6 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                     val pts = f.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= wallR / ed.scale }
                 }?.let { out += Sel.FenceSel(it.id) }
-                // In Backyard, accessories (trees, grill…) sit above the ground area and get the first tap.
-                val yardAccessoryAtTap = sc == Tool.YARD && p.models.any { it.yard != null && Models.covers(it, w) }
-                if ((ok(Tool.ROAD) || sc == Tool.YARD) && !yardAccessoryAtTap) p.roads.lastOrNull { r ->
-                    val pts = r.points.map { P(it.x.toDouble(), it.y.toDouble()) }
-                    (r.closed && Geo.inside(w, pts)) || (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) }
-                }?.let { out += Sel.RoadSel(it.id) }
                 if (ok(Tool.ROOF) && Layer.ROOF !in vm.hidden && !(deep && (ed.electricsShown || ed.systemsShown))) p.roofs.firstOrNull { rf ->
                     roofLines(rf).any { (a, b) -> Geo.distToSegment(w, a, b) <= wallR / ed.scale } || ((sc == Tool.ROOF || deep) && Roofs.covers(rf, w))
                 }?.let { out += Sel.RoofSel(it.id) }
@@ -947,6 +941,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 if (ok(Tool.WALL)) p.walls.map { it to Geo.distToSegment(w, p.pos(it.a) ?: w, p.pos(it.b) ?: w) }
                     .filter { (wall, d) -> d <= maxOf(wall.thickness / 2.0, (wallR / ed.scale).toDouble()) }
                     .minByOrNull { it.second }?.let { out += Sel.WallSel(it.first.id) }
+                // roads, paving and grass lie on the ground: anything built on them (stairs, walls, pillars…) is picked first
+                // In Backyard, accessories (trees, grill…) sit above the ground area and get the first tap.
+                val yardAccessoryAtTap = sc == Tool.YARD && p.models.any { it.yard != null && Models.covers(it, w) }
+                if ((ok(Tool.ROAD) || sc == Tool.YARD) && !yardAccessoryAtTap) p.roads.lastOrNull { r ->
+                    val pts = r.points.map { P(it.x.toDouble(), it.y.toDouble()) }
+                    (r.closed && Geo.inside(w, pts)) || (1 until pts.size).any { k -> Geo.distToSegment(w, pts[k - 1], pts[k]) <= maxOf(r.width / 2.0, (wallR / ed.scale).toDouble()) }
+                }?.let { out += Sel.RoadSel(it.id) }
                 if (ok(Tool.PLACE)) p.places.firstOrNull { (P(it.x.toDouble(), it.y.toDouble()) - w).len <= nodeR * 1.5 / ed.scale }?.let { out += Sel.PlaceSel(it.id) }
                 if (ok(Tool.PLATFORM)) p.platforms.lastOrNull { Platforms.covers(it, w) }?.let { out += Sel.PlatformSel(it.id) }
                 if (ok(Tool.ROOM)) Rooms.detect(p).firstOrNull { Geo.inside(w, it.polygon) }?.let { out += Sel.RoomSel(it.anchor) }
