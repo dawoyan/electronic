@@ -434,14 +434,17 @@ fun EditorScreen(vm: AppViewModel) {
         else { tool = Tool.SELECT; selectOnly = category }
     } }
     // stairs put on the ground round the house (an older build left Walls there after Backyard) belong in the house
-    val stairsMoved = tr("Stairs moved from Ground to the house's ground floor", "Лестница перенесена с участка на нижний этаж дома", "Աստիճանները տեղափոխվեցին բակից տան ներքևի հարկ")
+    val stairsMoved = tr("Stairs on the ground now lead up to the house: set how high it stands with “Ground −… cm”",
+        "Лестница с земли теперь ведёт в дом: высоту дома над землёй задайте кнопкой «Земля −… см»",
+        "Աստիճանները գետնից տանում են տուն․ տան բարձրությունը գետնից տվեք «Գետին −… սմ» կոճակով")
     LaunchedEffect(vm.root?.id) {
         val r = vm.root ?: return@LaunchedEffect
         val site = r.site ?: return@LaunchedEffect
         if (site.stairs.isEmpty()) return@LaunchedEffect
         val g = r.groundFloor; val f = r.floor(g)
         var id = (f.stairs.maxOfOrNull { it.id } ?: 0)
-        val moved = site.stairs.map { it.copy(id = ++id, cropped = emptyList()) }
+        // they stood on the ground: steps from the ground up to the house (set how high the house stands with "Ground −… cm")
+        val moved = site.stairs.map { it.copy(id = ++id, cropped = emptyList(), fromGround = true) }
         vm.commitHouse(r.withFloor(g, f.copy(stairs = f.stairs + moved)).withFloor(SITE, site.copy(stairs = emptyList())))
         ed.toastText = stairsMoved
     }
@@ -1561,9 +1564,23 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             vm.commit(PlanOps.toggleLink(before, link, h.id), before)
                         ed.tool == Tool.STAIRS && h !is Sel.StairSel -> {
                             val q = snap(before, w).first
-                            val after = PlanOps.addStair(before, q.x.roundToInt(), q.y.roundToInt())
-                            ed.sel = Sel.StairSel(after.stairs.last().id)
-                            commitStair(vm, ed, after, before, after.stairs.last().id)
+                            val root0 = vm.root
+                            if (vm.floor == SITE && root0 != null) {
+                                // on the ground round the house: steps up from the ground to the house's ground floor (a porch)
+                                val g = root0.groundFloor; val fl = root0.floor(g)
+                                val withStair = PlanOps.addStair(fl, q.x.roundToInt(), q.y.roundToInt())
+                                val st = withStair.stairs.last().copy(fromGround = true)
+                                vm.commitHouse(root0.withFloor(g, withStair.copy(stairs = withStair.stairs.dropLast(1) + st)))
+                                vm.selectFloor(g); ed.sel = Sel.StairSel(st.id)
+                                ed.toastText = tx(lang, "Porch stairs: from the ground up to the house", "Крыльцо: лестница с земли в дом", "Աստիճաններ գետնից տուն")
+                            } else {
+                                val added = PlanOps.addStair(before, q.x.roundToInt(), q.y.roundToInt())
+                                // put outside the house on the floor standing on the ground: steps from the ground up to it
+                                val outside = vm.root?.let { vm.floor == it.groundFloor && it.groundLevel > 0 } == true && Rooms.detect(before).none { Geo.inside(q, it.polygon) }
+                                val after = if (outside) added.copy(stairs = added.stairs.dropLast(1) + added.stairs.last().copy(fromGround = true)) else added
+                                ed.sel = Sel.StairSel(after.stairs.last().id)
+                                commitStair(vm, ed, after, before, after.stairs.last().id)
+                            }
                         }
                         ed.tool == Tool.PILLAR && h !is Sel.PillarSel -> {
                             val q = snap(before, w).first
