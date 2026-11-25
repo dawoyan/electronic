@@ -1671,7 +1671,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                 // only walls with something of this menu on them: electrics in Electrics, pipes in Systems
                                 val electric = ed.scope == Tool.ELECTRIC
                                 faces?.filter { f -> com.dawoyan.roomik.core.WallView.build(before, f).let { v ->
-                                    if (electric) v.devices.any { !it.free } || v.cables.any { !it.stub } else v.pipes.isNotEmpty() } }?.takeIf { it.isNotEmpty() }
+                                    v.shapes.isNotEmpty() || if (electric) v.devices.any { !it.free } || v.cables.any { !it.stub } else v.pipes.isNotEmpty() } }?.takeIf { it.isNotEmpty() }
                             } else null
                             (h as? Sel.PointSel)?.let { hs -> before.points.firstOrNull { it.id == hs.id }?.let { p0 ->
                                 val toBoardIds = Circuits.toBoard(before, p0.id).map { it.id }

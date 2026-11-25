@@ -185,4 +185,20 @@ class WallViewTest {
         val p2 = Terrain.groundPieces(0.0, 0.0, 5000.0, 4000.0, listOf(tri))
         assertEquals(5000.0 * 4000 - 2000.0 * 2000 / 2, p2.sumOf { area(it) }, 5000.0 * 4000 * 0.002)
     }
+
+    @Test fun stairsAlongTheWallShowTheirSteps() {
+        var p = PlanOps.addRect(empty, 0, 0, 5000, 3000, 200)
+        // a straight flight up along the bottom wall (y = 3000), close to it
+        p = p.copy(stairs = listOf(Stair(1, StairKind.STRAIGHT, x = 600, y = 2400, rot = 0, width = 900, length = 3000)))
+        val room = Rooms.detect(p).single()
+        val face = WallView.roomFaces(p, room).maxBy { f -> f.at(f.length / 2).y }
+        val shapes = WallView.build(p, face).shapes
+        val st = shapes.single { it.part == WallView.Part.STAIRS }
+        // a stepped outline: many corners, going up to the floor above
+        assertTrue(st.outline.size > 10, "${st.outline.size} corners")
+        assertEquals((p.wallHeight + SLAB).toDouble(), st.outline.maxOf { it.second }, 1.0)
+        // the far wall (top) sees nothing
+        val top = WallView.roomFaces(p, room).minBy { f -> f.at(f.length / 2).y }
+        assertTrue(WallView.build(p, top).shapes.isEmpty())
+    }
 }

@@ -36,7 +36,14 @@ object WallView {
 
     class Hole(val opening: Opening, val u0: Double, val u1: Double, val z0: Double, val z1: Double)
 
-    class View(val face: Face, val devices: List<Dev>, val cables: List<Run>, val pipes: List<Run>, val holes: List<Hole>)
+    /** What else stands at the wall, seen from the face: stairs (their side with the steps), landings, pillars, things. */
+    enum class Part { STAIRS, LANDING, PILLAR, THING }
+
+    /** Its outline on the face: corners (u, z) in order, closed. [name] says what it is (a thing's catalogue id). */
+    class Shape(val part: Part, val outline: List<Pair<Double, Double>>, val name: String = "")
+
+    class View(val face: Face, val devices: List<Dev>, val cables: List<Run>, val pipes: List<Run>, val holes: List<Hole>,
+        val shapes: List<Shape> = emptyList())
 
     /** Wall [wallId] seen from its [side] (+1: the side its left normal points to, looking from corner a to b; -1: the other). */
     fun face(plan: Plan, wallId: Int, side: Int): Face? {
@@ -215,7 +222,7 @@ object WallView {
                 Hole(o.opening, minOf(ua, ub), maxOf(ua, ub), o.opening.sill.toDouble(), (o.opening.sill + o.opening.height).toDouble())
             }
         }
-        return View(f, devs, cables, pipes, holes)
+        return View(f, devs, cables, pipes, holes, shapes(plan, f))
     }
 
     /**
@@ -243,6 +250,44 @@ object WallView {
 
     /** Lane [k] as a sideways step: 0, +1, -1, +2, -2… */
     fun laneStep(k: Int): Int = if (k == 0) 0 else if (k % 2 == 1) (k + 1) / 2 else -(k / 2)
+
+    /** Stairs, landings, pillars and things at the face (on its side, within [reach] mm of it), as seen on it. */
+    fun shapes(plan: Plan, f: Face, reach: Double = 300.0): List<Shape> {
+        val m = f.thickness / 2.0
+        fun near(c: List<P>, r: Double = reach) = c.minOf { f.s(it) } <= m + r && c.maxOf { f.s(it) } >= -5 &&
+            c.maxOf { f.u(it) } >= 0 && c.minOf { f.u(it) } <= f.length
+        fun box(c: List<P>, z0: Double, z1: Double, part: Part, name: String = ""): Shape {
+            val u0 = c.minOf { f.u(it) }.coerceIn(0.0, f.length); val u1 = c.maxOf { f.u(it) }.coerceIn(0.0, f.length)
+            return Shape(part, listOf(u0 to z0, u1 to z0, u1 to z1, u0 to z1), name)
+        }
+        val out = ArrayList<Shape>()
+        for (st in plan.stairs) {
+            val shp = Stairs.shape(plan, st)
+            for (fl in shp.flights) if (near(fl.corners)) {
+                val ua = f.u((fl.corners[0] + fl.corners[1]) * 0.5); val ub = f.u((fl.corners[2] + fl.corners[3]) * 0.5)
+                val foot = minOf(0.0, fl.h0, fl.h1)
+                if (abs(ub - ua) > 300) {
+                    // running along the wall: its side, step by step up from where it starts
+                    val n = fl.steps.coerceAtLeast(1)
+                    val pts = ArrayList<Pair<Double, Double>>()
+                    pts += ua to foot
+                    for (k in 0 until n) {
+                        val u = ua + (ub - ua) * k / n
+                        val z = fl.h0 + (fl.h1 - fl.h0) * (k + 1) / n
+                        pts += u to (if (k == 0) fl.h0 else fl.h0 + (fl.h1 - fl.h0) * k / n)
+                        pts += u to z
+                    }
+                    pts += ub to fl.h1
+                    pts += ub to foot
+                    out += Shape(Part.STAIRS, pts.map { (u, z) -> u.coerceIn(0.0, f.length) to z })
+                } else out += box(fl.corners, foot, maxOf(fl.h0, fl.h1), Part.STAIRS)
+            }
+            for (l in shp.landings) if (near(l.corners)) out += box(l.corners, minOf(0.0, l.h), l.h, Part.LANDING)
+        }
+        for (pl in plan.pillars) { val c = Pillars.corners(pl); if (near(c)) out += box(c, 0.0, (pl.height ?: plan.wallHeight).toDouble(), Part.PILLAR) }
+        for (i in plan.items) { val c = Interior.corners(i); if (near(c, 150.0)) out += box(c, i.z.toDouble(), (i.z + i.h).toDouble(), Part.THING, i.kind) }
+        return out
+    }
 
     /** True when a device sits on the face, or a cable or pipe runs along it (in front, not behind, not just crossing). */
     fun hasAnything(v: View): Boolean = v.devices.any { !it.behind && !it.free } ||

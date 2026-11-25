@@ -144,6 +144,16 @@ object SchemaPdf {
             c.drawRect(r, PlanPdf.paint(if (h.opening.kind == OpeningKind.WINDOW) 0xFFCFE6F5.toInt() else Color.WHITE))
             c.drawRect(r, PlanPdf.paint(0xFF8A6440.toInt(), stroke = 0.8f))
         }
+        // stairs, landings, pillars and things at the wall
+        for (sh in v.shapes) {
+            val pth = android.graphics.Path().apply { sh.outline.forEachIndexed { i, (u, z) -> if (i == 0) moveTo(x(u), y(z)) else lineTo(x(u), y(z)) }; close() }
+            val (fill, edge) = when (sh.part) {
+                WallView.Part.STAIRS, WallView.Part.LANDING -> 0xFFE6D6BE.toInt() to 0xFF705030.toInt()
+                WallView.Part.PILLAR -> 0xFFBFC3C9.toInt() to 0xFF5A5F69.toInt()
+                WallView.Part.THING -> 0x33808890 to 0xFF6B6F78.toInt()
+            }
+            c.drawPath(pth, PlanPdf.paint(fill)); c.drawPath(pth, PlanPdf.paint(edge, stroke = 0.6f))
+        }
         val pipes = plan.pipes.associateBy { it.id }
         val routes = plan.routes.associateBy { it.id }
         fun run(r: WallView.Run, col: Int, w: Float, lane: Int = 0) {

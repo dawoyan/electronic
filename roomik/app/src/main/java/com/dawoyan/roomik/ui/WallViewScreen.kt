@@ -96,6 +96,8 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
     val tm = rememberTextMeasurer()
     val accent = MaterialTheme.colorScheme.primary
     val from = faceSideName(plan, face)
+    // names of the things standing at the wall (a cabinet, a radiator…)
+    val thingNames = view.shapes.filter { it.part == WallView.Part.THING }.map { it.name }.distinct().associateWith { itemName(it) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -187,7 +189,7 @@ fun WallViewDialog(vm: AppViewModel, walls: List<Int>, n0: com.dawoyan.roomik.co
                     }
                 }) {
                     val fr = frame(size.width, size.height, face, density, zoom, pan)
-                    drawWallView(this, plan, fr, view, tags, picked, accent, tm, opened, wallLabels.value)
+                    drawWallView(this, plan, fr, view, tags, picked, accent, tm, opened, wallLabels.value, thingNames)
                 }
                 // the picked device: its height and place typed in cm, then the same settings as on the plan
                 val pd = picked?.let { id -> view.devices.firstOrNull { it.point.id == id } }
@@ -258,7 +260,7 @@ private fun frame(w: Float, h: Float, f: WallView.Face, density: Float, zoom: Fl
 }
 
 private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.View, tags: Map<Int, String>, picked: Int?, accent: Color,
-    tm: androidx.compose.ui.text.TextMeasurer, opened: Int? = null, labels: Boolean = true) = with(ds) {
+    tm: androidx.compose.ui.text.TextMeasurer, opened: Int? = null, labels: Boolean = true, thingNames: Map<String, String> = emptyMap()) = with(ds) {
     val f = v.face
     val dp = density
     val ink = Color(0xFF3A3F4B)
@@ -284,6 +286,22 @@ private fun drawWallView(ds: DrawScope, plan: Plan, fr: WallFrame, v: WallView.V
         val fill = if (h.opening.kind == OpeningKind.WINDOW) Color(0xFFCFE6F5) else Color.White
         drawRect(fill, a, Size(b.x - a.x, b.y - a.y))
         drawRect(Color(0xFF8A6440), a, Size(b.x - a.x, b.y - a.y), style = Stroke(1.5f * dp))
+    }
+    // what stands at the wall: stairs with their steps, landings, pillars, things (furniture, radiators…)
+    for (sh in v.shapes) {
+        val pth = Path().apply { sh.outline.forEachIndexed { i, (u, z) -> val o = fr.at(u, z); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() }
+        val (fill, edge) = when (sh.part) {
+            WallView.Part.STAIRS, WallView.Part.LANDING -> Color(0xE6D9C3A5) to Color(0xFF705030)
+            WallView.Part.PILLAR -> Color(0xFFBFC3C9) to Color(0xFF5A5F69)
+            WallView.Part.THING -> Color(0x33808890) to Color(0xFF6B6F78)
+        }
+        drawPath(pth, fill)
+        drawPath(pth, edge, style = Stroke(1.5f * dp, pathEffect = if (sh.part == WallView.Part.THING) PathEffect.dashPathEffect(floatArrayOf(8f * dp, 5f * dp)) else null))
+        if (sh.part == WallView.Part.THING) thingNames[sh.name]?.let { n ->
+            val c = sh.outline.let { o -> fr.at(o.map { it.first }.average(), o.map { it.second }.average()) }
+            val t = tm.measure(n, small)
+            drawText(t, topLeft = Offset(c.x - t.size.width / 2, c.y - t.size.height / 2))
+        }
     }
     // pipes, then cables; behind the wall faint and dashed
     val dash = PathEffect.dashPathEffect(floatArrayOf(8f * dp, 5f * dp))
