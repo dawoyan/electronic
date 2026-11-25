@@ -76,6 +76,16 @@ class CoreTest {
         assertEquals(p, PlanJson.decode(PlanJson.encode(p)))
     }
 
+    @Test fun roofEndsAreWallsOnlyOverWalls() {
+        val roof = Roof(1, 0, 0, 4000, 3000, kind = RoofKind.SHED)
+        val walled = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
+        assertEquals(3, Roofs.faces(roof, 2700).count { it.gable && Roofs.gableOnWall(walled, it) })
+        // over pillars only: open ends
+        assertEquals(0, Roofs.faces(roof, 2700).count { it.gable && Roofs.gableOnWall(empty, it) })
+        val gableRoof = roof.copy(kind = RoofKind.GABLE)
+        assertTrue(Mesh.build(empty.copy(roofs = listOf(gableRoof))).vertexCount < Mesh.build(walled.copy(roofs = listOf(gableRoof))).vertexCount)
+    }
+
     @Test fun markedThingsAreLiftedForTheBlink() {
         val p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
         fun lifted(m: Mark?) = Mesh.build(p, marks = listOfNotNull(m)).data.let { d -> (d.indices step Mesh.STRIDE).count { d[it + 6] > 1.5f } }

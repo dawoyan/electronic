@@ -1,5 +1,7 @@
 package com.dawoyan.roomik.core
 
+import kotlin.math.abs
+
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.tan
@@ -62,6 +64,27 @@ object Roofs {
             }
         }
         return out
+    }
+
+    /**
+     * True when a wall stands under the bottom edge of the gable piece [face] on [plan]: only then is the roof's end
+     * closed by a wall. A roof over pillars (a canopy, a carport) has open ends.
+     */
+    fun gableOnWall(plan: Plan, face: RoofFace): Boolean {
+        val low = face.pts.minOfOrNull { it.h } ?: return false
+        val foot = face.pts.filter { abs(it.h - low) < 1 }.map { it.p }.distinct()
+        if (foot.size < 2) return false
+        val a = foot.first(); val b = foot.last()
+        val n = 8
+        // most of the edge has a wall under it (a door or a short gap is fine)
+        val under = (0..n).count { i ->
+            val q = a + (b - a) * (i.toDouble() / n)
+            plan.walls.any { w ->
+                val wa = plan.pos(w.a); val wb = plan.pos(w.b)
+                wa != null && wb != null && Geo.distToSegment(q, wa, wb) <= w.thickness / 2.0 + 150
+            }
+        }
+        return under >= (n + 1) * 2 / 3
     }
 
     /** Roofing area in m², slopes as they lie (not their shadow on the plan). */

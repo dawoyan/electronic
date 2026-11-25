@@ -478,6 +478,8 @@ hl = false
             if (Layer.ROOF !in hidden) {
                 kind = KIND_COVER; room = -1
                 for (rf in plan.roofs) for (face in Roofs.faces(rf, Roofs.baseOf(plan, rf))) {
+                    // the roof's end walls only where a wall stands under them: over pillars the ends stay open
+                    if (face.gable && !Roofs.gableOnWall(plan, face)) continue
                     hl = marked(fi, "roof", rf.id)
                     val pts = face.pts
                     val col = if (face.gable) 0xE4DED3 else rf.shownColor
