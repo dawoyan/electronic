@@ -100,6 +100,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -431,6 +433,18 @@ fun EditorScreen(vm: AppViewModel) {
         if (plan.walls.isEmpty() && category == Tool.WALL) tool = Tool.WALL
         else { tool = Tool.SELECT; selectOnly = category }
     } }
+    // stairs put on the ground round the house (an older build left Walls there after Backyard) belong in the house
+    val stairsMoved = tr("Stairs moved from Ground to the house's ground floor", "Лестница перенесена с участка на нижний этаж дома", "Աստիճանները տեղափոխվեցին բակից տան ներքևի հարկ")
+    LaunchedEffect(vm.root?.id) {
+        val r = vm.root ?: return@LaunchedEffect
+        val site = r.site ?: return@LaunchedEffect
+        if (site.stairs.isEmpty()) return@LaunchedEffect
+        val g = r.groundFloor; val f = r.floor(g)
+        var id = (f.stairs.maxOfOrNull { it.id } ?: 0)
+        val moved = site.stairs.map { it.copy(id = ++id, cropped = emptyList()) }
+        vm.commitHouse(r.withFloor(g, f.copy(stairs = f.stairs + moved)).withFloor(SITE, site.copy(stairs = emptyList())))
+        ed.toastText = stairsMoved
+    }
     // opened outside Backyard while left on the ground round the house: the house's floor instead
     LaunchedEffect(vm.root?.id) { if (vm.floor == SITE && ed.category != Tool.YARD) vm.selectFloor(0) }
     // arrows to walls belong to the floor and menu they were asked on
@@ -2416,6 +2430,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
         }
 
+        // stairs once more over platforms (a balcony over stairs must not hide them)
+        if (!ed.electricsShown && !ed.systemsShown && plan.platforms.isNotEmpty()) for (st in plan.stairs) {
+            val on = sel is Sel.StairSel && sel.id == st.id
+            stairShape(this, ed, Stairs.shape(plan, st), Color(0xE6D9C3A5), Color(0xFF705030), if (on) accent else null)
+        }
         // Roofs over everything: outline of the eaves, ridge and hips, dashed dark red.
         // (not in Electrics or Systems: they would cover what is drawn there)
         if (Layer.ROOF !in vm.hidden && !ed.electricsShown && !ed.systemsShown) for (rf in plan.roofs) {
@@ -3202,6 +3221,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
         if (!ed.browse && (ed.tool in BUILD || ed.tool == Tool.ELECTRIC || ed.tool == Tool.INTERIOR || ed.tool == Tool.YARD || ed.tool == Tool.SYSTEMS || ed.tool == Tool.SELECT)) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 // ✋ Select: pick and move, drag handles, change; the rest of the row adds new things of this menu
+                val selectWord = stringResource(R.string.tool_select)
                 val rowTool = if (ed.tool == Tool.SELECT) ed.category else ed.tool
                 FilterChip(ed.tool == Tool.SELECT && ed.moveMode, onClick = {
                     val on = !(ed.tool == Tool.SELECT && ed.moveMode)
@@ -3210,7 +3230,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     ed.pointKind = null; ed.cableMode = false; ed.routeFrom = null; ed.linking = null
                     ed.itemKind = null; ed.yardKind = null; ed.systemMode = ""; ed.roadArea = false; vm.assetToPlace = null
                     if (!on) ed.area = false
-                }, label = { Text("✋ " + stringResource(R.string.tool_select)) })
+                }, label = { Text("✋", fontSize = 20.sp) }, modifier = Modifier.semantics { contentDescription = selectWord })
                 // ✋ Select stays in place; the rest of the row scrolls beside it
                 Row(Modifier.weight(1f).hScroll().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (ed.tool == Tool.SELECT && ed.moveMode && ed.category == Tool.WALL) AreaChip(ed)
