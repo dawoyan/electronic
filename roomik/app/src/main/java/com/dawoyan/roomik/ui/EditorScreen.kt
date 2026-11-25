@@ -263,6 +263,8 @@ sealed interface Sel {
 private const val GRID = 50.0
 
 class EditorState {
+    /** A long press over several things: all of them, to choose from in a dialog. */
+    var chooser by mutableStateOf<List<Sel>>(emptyList())
     var tool by mutableStateOf(Tool.WALL)
     /**
      * The menu open below: Walls (everything built), Electrics, Interior, Backyard or Systems. Opening it picks only its
@@ -839,7 +841,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             .groupBy { (it.x.roundToInt() / 50) to (it.y.roundToInt() / 50) }
             .map { (_, ps) -> ps.first() to ps.size }
     }.orEmpty() }
-    val gridShown = vm.showPillarGrid || ed.scope == Tool.WALL || ed.scope == Tool.PILLAR || ed.tool == Tool.ROOM
+    // the pillar grid as View says; while pillars are being put, always (they snap onto it)
+    val gridShown = vm.showPillarGrid || ed.tool == Tool.PILLAR
     val cuts = remember(plan) { Interior.openings(plan) }
     val clashing = remember(plan) { Stairs.allClashes(plan) }
     val crops = remember(plan) { Stairs.crops(plan) }
@@ -847,6 +850,8 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(450), androidx.compose.animation.core.RepeatMode.Reverse), label = "clash",
     )
     val kw = " " + stringResource(R.string.kw)
+    if (ed.chooser.isNotEmpty()) ChooserDialog(vm, ed, plan, rooms)
+    val inAirText = stringResource(R.string.roof_in_air)
     // ✨ blink mode: each thing tapped joins the blinking ones; tapped again, it stops
     LaunchedEffect(ed) {
         androidx.compose.runtime.snapshotFlow { ed.sel }.drop(1).collect { sel ->
@@ -1393,6 +1398,11 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 ed.gateAim = null
                 if (!moved || gateMode) {
                     val w = ed.toWorld(if (gateMode) last else start)
+                    // a long press while picking, over several things: a dialog shows them all to choose from
+                    if (!gateMode && ed.tool == Tool.SELECT && System.currentTimeMillis() - pressedAt >= 500) {
+                        val all = hits(before, w, deep = true)
+                        if (all.size >= 2) { ed.chooser = all; return@awaitEachGesture }
+                    }
                     // A held load starts source selection. A held empty part of a cable still opens cable editing.
                     val directHit = hit(before, w)
                     val heldCable = if (ed.tool == Tool.ELECTRIC && System.currentTimeMillis() - pressedAt >= 500 && directHit !is Sel.PointSel) routeNear(before, w) else null
@@ -2482,6 +2492,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         if (Layer.ROOF !in vm.hidden && !ed.electricsShown && !ed.systemsShown) for (rf in plan.roofs) {
             val on = sel is Sel.RoofSel && sel.id == rf.id
             val ink = if (on) accent else Color(0xFFA0463A)
+            // nothing holds it up: no pillar, no wall reaching it — it blinks red and says so
+            if (!Roofs.supported(plan, rf)) {
+                val a = ed.toScreen(P(rf.x1.toDouble(), rf.y1.toDouble())); val b = ed.toScreen(P(rf.x2.toDouble(), rf.y2.toDouble()))
+                drawRect(Color(0xFFE53935).copy(alpha = 0.12f + 0.25f * blink), a, Size(b.x - a.x, b.y - a.y))
+                drawRect(Color(0xFFE53935).copy(alpha = blink), a, Size(b.x - a.x, b.y - a.y), style = Stroke(3.dp.toPx()))
+                label(tm, inAirText, Offset((a.x + b.x) / 2, a.y + 22.dp.toPx()), TextStyle(fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xFFD32F2F))
+            }
             for ((a, b) in roofLines(rf)) drawLine(ink, ed.toScreen(a), ed.toScreen(b), if (on) 3.dp.toPx() else 2.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 7f)))
             // where the rain runs: a blue arrow down each slope
@@ -5244,4 +5261,88 @@ internal fun markShapes(plan: Plan, rooms: List<Room>, shapes: List<com.dawoyan.
         "point" -> plan.points.filter { it.id == m.id }.map { listOf(P(it.x.toDouble(), it.y.toDouble())) }
         else -> emptyList()
     }
+}
+
+
+/** What lies under a long press: each thing with a little drawing of its shape and its name; a tap picks it. */
+@Composable
+private fun ChooserDialog(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: List<Room>) {
+    val shapes = remember(plan) { WallShapes.build(plan) }
+    val lang = language()
+    val accent = MaterialTheme.colorScheme.primary
+    AlertDialog(
+        onDismissRequest = { ed.chooser = emptyList() },
+        title = { Text(tx(lang, "What to pick?", "Что выбрать?", "Ի՞նչ ընտրել")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (sel in ed.chooser) {
+                    val polys = chooserShapes(plan, rooms, shapes, sel, vm.floor)
+                    Row(Modifier.fillMaxWidth().clickable {
+                        ed.chooser = emptyList()
+                        // its menu opens, picking in it
+                        val t = categoryOf(toolOf(sel))
+                        ed.category = t; ed.tool = Tool.SELECT; ed.selectOnly = t
+                        ed.sel = sel; ed.linking = null
+                        if (vm.blinkMode) markOf(sel, vm.floor)?.let { m -> if (m !in vm.marks) vm.marks = vm.marks + m }
+                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Canvas(Modifier.size(44.dp).background(Color(0xFFF2F1EC), RoundedCornerShape(8.dp)).padding(5.dp)) {
+                            val pts = polys.flatten()
+                            if (pts.isEmpty()) return@Canvas
+                            val x0 = pts.minOf { it.x }; val x1 = pts.maxOf { it.x }; val y0 = pts.minOf { it.y }; val y1 = pts.maxOf { it.y }
+                            val k = (minOf(size.width / maxOf(x1 - x0, 1.0), size.height / maxOf(y1 - y0, 1.0))).toFloat()
+                            val ox = (size.width - (x1 - x0).toFloat() * k) / 2; val oy = (size.height - (y1 - y0).toFloat() * k) / 2
+                            fun o(q: P) = Offset(((q.x - x0) * k).toFloat() + ox, ((q.y - y0) * k).toFloat() + oy)
+                            for (poly in polys) when {
+                                poly.size == 1 -> drawCircle(accent, 7.dp.toPx(), center)
+                                poly.size == 2 || sel is Sel.RouteSel || sel is Sel.PipeSel -> for (i in 1 until poly.size) drawLine(accent, o(poly[i - 1]), o(poly[i]), 2.5.dp.toPx())
+                                else -> {
+                                    val path = Path().apply { poly.forEachIndexed { i, q -> val p = o(q); if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }; close() }
+                                    drawPath(path, accent.copy(alpha = 0.3f)); drawPath(path, accent, style = Stroke(1.5.dp.toPx()))
+                                }
+                            }
+                        }
+                        Text(chooserName(plan, rooms, sel, lang), Modifier.padding(start = 12.dp).weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { ed.chooser = emptyList() }) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** The outline of a thing to choose (plan mm). */
+private fun chooserShapes(plan: Plan, rooms: List<Room>, shapes: List<com.dawoyan.roomik.core.WallShape>, sel: Sel, floor: Int): List<List<P>> {
+    markOf(sel, floor)?.let { m -> return markShapes(plan, rooms, shapes, m) }
+    fun n(x: Int, y: Int) = P(x.toDouble(), y.toDouble())
+    return when (sel) {
+        is Sel.Corner -> listOfNotNull(plan.pos(sel.id)?.let { listOf(it) })
+        is Sel.RouteSel -> plan.routes.firstOrNull { it.id == sel.id }?.let { r -> Cables.path(plan, r)?.map { P(it.first, it.second) } }?.let { listOf(it) }.orEmpty()
+        is Sel.PipeSel -> plan.pipes.filter { it.id == sel.id }.map { p -> p.points.map { n(it.x, it.y) } }
+        is Sel.PlaceSel -> plan.places.filter { it.id == sel.id }.map { listOf(n(it.x, it.y)) }
+        else -> emptyList()
+    }
+}
+
+/** A name for a thing to choose: its kind, and its own name or size where it has one. */
+@Composable
+private fun chooserName(plan: Plan, rooms: List<Room>, sel: Sel, lang: String): String = when (sel) {
+    is Sel.WallSel -> tx(lang, "Wall", "Стена", "Պատ") + (plan.wall(sel.id)?.let { w -> plan.pos(w.a)?.let { a -> plan.pos(w.b)?.let { b -> " · " + num((b - a).len / 1000, 2) + " m" } } } ?: "")
+    is Sel.Corner -> tx(lang, "Wall corner", "Угол стен", "Պատերի անկյուն")
+    is Sel.RoomSel -> tx(lang, "Room", "Комната", "Սենյակ") + (rooms.firstOrNull { Geo.inside(sel.at, it.polygon) }?.let { r -> (r.info?.name?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") + " · " + num(r.area / 1e6, 1) + " m²" } ?: "")
+    is Sel.OpeningSel -> when (plan.openings.firstOrNull { it.id == sel.id }?.kind) {
+        OpeningKind.WINDOW -> tx(lang, "Window", "Окно", "Պատուհան"); OpeningKind.GATE -> tx(lang, "Gate", "Ворота", "Դարպաս")
+        OpeningKind.PASSAGE -> tx(lang, "Passage", "Проём", "Անցում"); else -> tx(lang, "Door", "Дверь", "Դուռ") }
+    is Sel.StairSel -> tx(lang, "Stairs", "Лестница", "Աստիճաններ")
+    is Sel.PillarSel -> tx(lang, "Pillar", "Колонна", "Սյուն")
+    is Sel.PlatformSel -> tx(lang, "Platform", "Площадка", "Հարթակ")
+    is Sel.RoofSel -> tx(lang, "Roof", "Крыша", "Տանիք")
+    is Sel.FenceSel -> tx(lang, "Fence", "Забор", "Ցանկապատ")
+    is Sel.RoadSel -> plan.roads.firstOrNull { it.id == sel.id }?.let { r -> surfaceName(r.surface) + if (r.level != 0) " · " + (if (r.level > 0) "+" else "") + r.level / 10 + " cm" else "" } ?: tx(lang, "Area", "Участок", "Տարածք")
+    is Sel.ItemSel -> plan.items.firstOrNull { it.id == sel.id }?.let { itemName(it.kind) } ?: ""
+    is Sel.ModelSel -> plan.models.firstOrNull { it.id == sel.id }?.name ?: tx(lang, "3D model", "3D-модель", "3D մոդել")
+    is Sel.PointSel -> plan.points.firstOrNull { it.id == sel.id }?.let { pointName(it.kind) } ?: ""
+    is Sel.RouteSel -> tx(lang, "Cable", "Кабель", "Մալուխ")
+    is Sel.PipeSel -> tx(lang, "Pipe", "Труба", "Խողովակ")
+    is Sel.PlaceSel -> plan.places.firstOrNull { it.id == sel.id }?.name?.takeIf { it.isNotBlank() } ?: tx(lang, "Place", "Место", "Տեղ")
+    else -> "—"
 }

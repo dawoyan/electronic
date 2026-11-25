@@ -511,4 +511,5 @@
     <string name="s_ground">Գետին (առանց ծածկի)</string>
     <string name="blink_mode">Թարթում՝ սեղմեք օբյեկտների վրա</string>
     <string name="blink_hint">✨ Սեղմեք հատակագծի օբյեկտների վրա. յուրաքանչյուրը թարթում է այստեղ և 3D-ում։ Կրկին սեղմեք ✨՝ անջատելու համար։</string>
+    <string name="roof_in_air">Օդում է. տակը դրեք սյուներ կամ պատեր</string>
 </resources>

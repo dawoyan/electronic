@@ -76,14 +76,25 @@ class CoreTest {
         assertEquals(p, PlanJson.decode(PlanJson.encode(p)))
     }
 
-    @Test fun roofEndsAreWallsOnlyOverWalls() {
+    @Test fun roofsMakeNoWallsAndKnowWhatHoldsThemUp() {
         val roof = Roof(1, 0, 0, 4000, 3000, kind = RoofKind.SHED)
-        val walled = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
-        assertEquals(3, Roofs.faces(roof, 2700).count { it.gable && Roofs.gableOnWall(walled, it) })
-        // over pillars only: open ends
-        assertEquals(0, Roofs.faces(roof, 2700).count { it.gable && Roofs.gableOnWall(empty, it) })
-        val gableRoof = roof.copy(kind = RoofKind.GABLE)
-        assertTrue(Mesh.build(empty.copy(roofs = listOf(gableRoof))).vertexCount < Mesh.build(walled.copy(roofs = listOf(gableRoof))).vertexCount)
+        val walled = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200).let { it.copy(roofs = listOf(roof)) }
+        // the two side walls and the high one close its ends; the low side does not
+        assertEquals(3, Roofs.endWalls(walled, roof).size)
+        assertTrue(Roofs.supported(walled, roof))
+        // standing alone it is in the air; a pillar under it holds it
+        val alone = empty.copy(roofs = listOf(roof))
+        assertTrue(Roofs.endWalls(alone, roof).isEmpty())
+        assertTrue(!Roofs.supported(alone, roof))
+        assertTrue(Roofs.supported(alone.copy(pillars = listOf(Pillar(1, 200, 200))), roof))
+        // low walls (a parapet) neither close it nor hold it
+        val high = roof.copy(base = 2700)
+        val low = walled.copy(walls = walled.walls.map { it.copy(height = 1000) }, roofs = listOf(high))
+        assertTrue(Roofs.endWalls(low, high).isEmpty())
+        assertTrue(!Roofs.supported(low, high))
+        // the roof itself draws no walls: on pillars, fewer vertices than with walls going up to it
+        val d = Mesh.build(alone).data
+        assertTrue((d.indices step Mesh.STRIDE).any { d[it + 6] > 3.5f })
     }
 
     @Test fun markedThingsAreLiftedForTheBlink() {

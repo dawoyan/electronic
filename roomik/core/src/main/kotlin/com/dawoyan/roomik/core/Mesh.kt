@@ -53,6 +53,8 @@ class Mesh(
             marks: List<Mark> = emptyList()): Mesh {
             /** True while the vertices of a [marks]ed thing are made: their red channel is lifted by 2 for the shader. */
             var hl = false
+            /** True while a roof standing on nothing is made: its red channel is lifted by 4, and it blinks red. */
+            var warn = false
             fun marked(l: Int, w: String, i: Int) = marks.any { it.isIt(l, w, i) }
             val out = ArrayList<Float>(8192)
             val ceilings = ArrayList<Float>(1024)
@@ -65,7 +67,7 @@ class Mesh(
             fun v(p: P, y: Float, nx: Float, ny: Float, nz: Float, c: Int) {
                 target += (p.x / 1000).toFloat(); target += y + base; target += (p.y / 1000).toFloat()
                 target += nx; target += ny; target += nz
-                target += (c shr 16 and 255) / 255f + (if (hl) 2f else 0f); target += (c shr 8 and 255) / 255f; target += (c and 255) / 255f
+                target += (c shr 16 and 255) / 255f + (if (hl) 2f else 0f) + (if (warn) 4f else 0f); target += (c shr 8 and 255) / 255f; target += (c and 255) / 255f
                 target += midX; target += midZ; target += kind + 10f * baseDm; target += room.toFloat()
             }
             // the fences and the ground round the house count too, when the ground is shown
@@ -293,12 +295,19 @@ hl = false
                 for ((rf, b, pl) in roofCaps) Roofs.surfaceAt(rf, b, p, pl)?.let { c = minOf(c, ((it - 30) / 1000).toFloat()) }
                 return c
             }
+            val endTops = HashMap<Int, Float>()
+            for (rf in plan.roofs) {
+                val top = ((Roofs.faces(rf, Roofs.baseOf(plan, rf)).flatMap { it.pts }.maxOfOrNull { it.h } ?: continue) / 1000).toFloat()
+                for (id in Roofs.endWalls(plan, rf)) endTops[id] = maxOf(endTops[id] ?: 0f, top)
+            }
             val outerWalls = HashSet<Int>()
             for (s in WallShapes.build(plan)) {
                 hl = marked(fi, "wall", s.wall.id) || s.wall.id in roomWalls
                 val red = s.wall.id in clashing
                 // a full-height wall under another floor goes on up through the slab, so floors meet without a gap
-                val h = (plan.heightOf(s.wall) + if (fi < root.floors.size && s.wall.height == null) SLAB else 0) / 1000f
+                val h0 = (plan.heightOf(s.wall) + if (fi < root.floors.size && s.wall.height == null) SLAB else 0) / 1000f
+                // a wall closing a roof's end goes on up to the slope (the roof cuts it to shape)
+                val h = endTops[s.wall.id]?.let { maxOf(h0, it) } ?: h0
                 val m = s.mid
                 wallMid[s.wall.id] = m
                 midX = (m.x / 1000).toFloat(); midZ = (m.y / 1000).toFloat()
@@ -478,9 +487,10 @@ hl = false
             if (Layer.ROOF !in hidden) {
                 kind = KIND_COVER; room = -1
                 for (rf in plan.roofs) for (face in Roofs.faces(rf, Roofs.baseOf(plan, rf))) {
-                    // the roof's end walls only where a wall stands under them: over pillars the ends stay open
-                    if (face.gable && !Roofs.gableOnWall(plan, face)) continue
+                    // a roof makes no walls: its ends are closed by the walls under them, which go up to it
+                    if (face.gable) continue
                     hl = marked(fi, "roof", rf.id)
+                    warn = !Roofs.supported(plan, rf)
                     val pts = face.pts
                     val col = if (face.gable) 0xE4DED3 else rf.shownColor
                     for (k in 1 until pts.size - 1) tri3(pts[0], pts[k], pts[k + 1], col)
@@ -508,7 +518,7 @@ hl = false
                 }
             }
 
-            hl = false
+            hl = false; warn = false
             // Platforms: balconies, terraces, decks at their height, railings on the open sides.
             kind = KIND_PLAIN
             for (pf in plan.platforms) {

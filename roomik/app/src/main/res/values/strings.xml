@@ -511,4 +511,5 @@
     <string name="s_ground">Ground (no cover)</string>
     <string name="blink_mode">Blink: tap things to make them blink</string>
     <string name="blink_hint">✨ Tap things on the plan: each one blinks here and in 3D. Tap ✨ again to stop.</string>
+    <string name="roof_in_air">In the air: add pillars or walls under it</string>
 </resources>

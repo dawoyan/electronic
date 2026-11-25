@@ -511,4 +511,5 @@
     <string name="s_ground">Земля (без покрытия)</string>
     <string name="blink_mode">Мигание: нажимайте на объекты</string>
     <string name="blink_hint">✨ Нажимайте на объекты плана: каждый мигает здесь и в 3D. Нажмите ✨ ещё раз, чтобы выключить.</string>
+    <string name="roof_in_air">В воздухе: поставьте под неё колонны или стены</string>
 </resources>

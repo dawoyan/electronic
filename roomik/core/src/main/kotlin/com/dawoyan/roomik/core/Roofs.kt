@@ -87,6 +87,35 @@ object Roofs {
         return under >= (n + 1) * 2 / 3
     }
 
+    /**
+     * Walls that close the ends of [r] (under a gable triangle, or under the high side of a shed roof): only walls
+     * reaching up to the roof's base. They go on up to the slope; a roof never makes walls of its own.
+     */
+    fun endWalls(plan: Plan, r: Roof): Set<Int> {
+        val base = baseOf(plan, r)
+        val ends = faces(r, base).filter { it.gable }
+        if (ends.isEmpty()) return emptySet()
+        return plan.walls.filter { w ->
+            val wa = plan.pos(w.a) ?: return@filter false; val wb = plan.pos(w.b) ?: return@filter false
+            plan.heightOf(w) >= base - 50 && ends.any { f ->
+                val foot = f.pts.filter { abs(it.h - base) < 1 }.map { it.p }.distinct()
+                foot.size >= 2 && (0..4).all { i -> Geo.distToSegment(wa + (wb - wa) * (i / 4.0), foot.first(), foot.last()) <= w.thickness / 2.0 + 150 }
+            }
+        }.map { it.id }.toSet()
+    }
+
+    /**
+     * False when nothing holds [r] up: no pillar under it and no wall reaching its base under it. Such a roof is shown
+     * blinking red, "in the air".
+     */
+    fun supported(plan: Plan, r: Roof): Boolean {
+        val base = baseOf(plan, r)
+        val m = r.overhang + 50
+        fun under(p: P?) = p != null && p.x >= r.x1 - m && p.x <= r.x2 + m && p.y >= r.y1 - m && p.y <= r.y2 + m
+        return plan.pillars.any { under(P(it.x.toDouble(), it.y.toDouble())) && Pillars.height(plan, it) >= base - 50 } ||
+            plan.walls.any { w -> plan.heightOf(w) >= base - 50 && under(plan.pos(w.a)) && under(plan.pos(w.b)) }
+    }
+
     /** Roofing area in m², slopes as they lie (not their shadow on the plan). */
     fun area(r: Roof): Double {
         val o = r.overhang * 2.0

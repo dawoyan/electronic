@@ -154,7 +154,8 @@ fun View3DScreen(vm: AppViewModel) {
     LaunchedEffect(fadeToken) { if (fadeToken > 0) repeat(36) { withFrameNanos { }; view.requestRender() } }
     LaunchedEffect(view, photosReady) { view.requestRender() }
     // the thing picked on the plan blinks yellow and red: frames keep coming while it does
-    LaunchedEffect(view, mark) { if (mark != null) while (true) { kotlinx.coroutines.delay(60); view.requestRender() } }
+    val inAir = remember(root) { root.allFloors.any { f -> f.roofs.any { !com.dawoyan.roomik.core.Roofs.supported(f, it) } } }
+    LaunchedEffect(view, mark, inAir) { if (mark != null || inAir) while (true) { kotlinx.coroutines.delay(60); view.requestRender() } }
     if (photosOpen) SidePhotosDialog(root.id, onChanged = { photoTick++ }) { photosOpen = false }
     // layers turned on or off: the same view gets the new mesh, so the camera stays
     LaunchedEffect(renderer, ghost) { renderer.ghost = ghost; view.requestRender() }
@@ -838,6 +839,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         val tt = (android.os.SystemClock.uptimeMillis() % 1600L) / 1600f
         // inside, the blinking room is all round the eye: a gentler pulse keeps it readable
         val pulse = 0.5f + 0.5f * kotlin.math.sin(tt * 2f * Math.PI.toFloat())
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uBlinkW"), pulse)
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uBlink"), if (inside) pulse * 0.4f - 0.15f else pulse, if (tt < 0.5f) 0f else 1f)
         val ln = lens
         GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "uLens"), ln?.get(0) ?: 0f, ln?.get(1) ?: 0f, ln?.get(2) ?: 0f)
@@ -938,7 +940,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             precision mediump float;
             #endif
             uniform vec3 uSun; uniform float uSunStrength; uniform float uAmbient; uniform float uShadows; uniform float uGlow;
-            uniform vec3 uLens; uniform float uGhost; uniform vec2 uBlink;
+            uniform vec3 uLens; uniform float uGhost; uniform vec2 uBlink; uniform float uBlinkW;
             uniform sampler2D uShadowMap;
             uniform vec4 uLamps[12]; uniform float uLampLevels[12]; uniform float uLampIds[12]; uniform int uLampCount;
             varying vec3 vColor; varying vec3 vNormal; varying vec3 vPos; varying vec4 vShadow; varying float vRoom; varying float vKind; varying float vTag;
@@ -963,8 +965,11 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                 // the X-ray lens: walls (1), roofs and ceilings (3) are not drawn inside it
                 if (uLens.z > 0.0 && (abs(vKind - 1.0) < 0.5 || abs(vKind - 3.0) < 0.5 || abs(vKind - 4.0) < 0.5) && distance(gl_FragCoord.xy, uLens.xy) < uLens.z) discard;
                 // the thing picked on the plan: its red channel came lifted by 2
-                bool hl = vColor.r > 1.5;
-                vec3 base = hl ? vColor - vec3(2.0, 0.0, 0.0) : vColor;
+                // a roof standing on nothing: lifted by 4, it blinks red
+                bool warn = vColor.r > 3.5;
+                vec3 c0 = warn ? vColor - vec3(4.0, 0.0, 0.0) : vColor;
+                bool hl = c0.r > 1.5;
+                vec3 base = hl ? c0 - vec3(2.0, 0.0, 0.0) : c0;
                 vec3 n = normalize(vNormal);
                 float sun = max(dot(n, normalize(uSun)), 0.0) * uSunStrength * lit();
                 float sky = uAmbient * (0.8 + 0.2 * n.y);
@@ -985,6 +990,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                 }
                 vec3 col = min(base * light, vec3(1.0));
                 if (hl) col = mix(col, mix(vec3(1.0, 0.85, 0.1), vec3(1.0, 0.15, 0.1), uBlink.y), 0.25 + 0.6 * uBlink.x);
+                else if (warn) col = mix(col, vec3(0.95, 0.1, 0.1), 0.2 + 0.6 * uBlinkW);
                 gl_FragColor = vec4(col, uGhost > 1.5 ? 0.1 : 1.0);
             }"""
     }
