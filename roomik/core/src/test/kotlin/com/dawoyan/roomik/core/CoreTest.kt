@@ -146,6 +146,16 @@ class CoreTest {
         assertTrue(inner.id > 0)
     }
 
+    @Test fun everyNewCarIsAnotherMake() {
+        var p = empty
+        repeat(4) { p = PlanOps.addItem(p, "car", it * 3000, 0) }
+        val looks = p.items.map { Cars.of(it) }
+        assertEquals(4, looks.map { it.brand }.distinct().size)
+        assertEquals(4, looks.map { it.color }.distinct().size)
+        assertTrue(Furniture.parts(p.items[0]).any { it.color == looks[0].color })
+        assertEquals(p, PlanJson.decode(PlanJson.encode(p)))
+    }
+
     @Test fun markedThingsAreLiftedForTheBlink() {
         val p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
         fun lifted(m: Mark?) = Mesh.build(p, marks = listOfNotNull(m)).data.let { d -> (d.indices step Mesh.STRIDE).count { d[it + 6] > 1.5f } }

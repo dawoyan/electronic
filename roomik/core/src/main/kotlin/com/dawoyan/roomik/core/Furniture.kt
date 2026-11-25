@@ -125,13 +125,31 @@ object Furniture {
                 b(w * 0.25, w * 0.75, d * 0.2, d, h, h + 1500, base)            // chimney breast up the wall
             }
             "car" -> {
-                val wh = 330.0; val wt = 230.0
+                val look = Cars.of(i)
+                val col = look.color
+                val suv = look.body == CarBody.SUV || look.body == CarBody.PICKUP
+                val wh = if (suv) 380.0 else 330.0; val wt = 230.0
                 for (yy in listOf(d * 0.17, d * 0.8)) {                        // wheels
                     b(-15.0, wt, yy - wh, yy + wh, 0.0, 2 * wh, BLACK); b(w - wt, w + 15, yy - wh, yy + wh, 0.0, 2 * wh, BLACK)
                 }
-                b(0.0, w, 0.0, d, 250.0, 820.0, base)                          // body
-                b(90.0, w - 90, d * 0.3, d * 0.75, 820.0, h - 60, GLASS)       // cabin glass
-                b(110.0, w - 110, d * 0.33, d * 0.72, h - 60, h, base)         // roof
+                val belt = if (suv) 1000.0 else 820.0
+                val top = if (suv) maxOf(h, 1750.0) else h
+                b(0.0, w, 0.0, d, if (suv) 320.0 else 250.0, belt, col)       // body
+                // the cabin: where it stands and how long, by the body
+                val (c0, c1) = when (look.body) {
+                    CarBody.SEDAN -> d * 0.3 to d * 0.75
+                    CarBody.HATCHBACK -> d * 0.3 to d * 0.95
+                    CarBody.WAGON -> d * 0.28 to d * 0.97
+                    CarBody.SUV -> d * 0.25 to d * 0.97
+                    CarBody.PICKUP -> d * 0.22 to d * 0.58
+                }
+                b(90.0, w - 90, c0, c1, belt, top - 60, GLASS)                 // cabin glass
+                b(110.0, w - 110, c0 + 30, c1 - 30, top - 60, top, col)        // roof
+                if (look.body == CarBody.PICKUP) {                             // the open bed behind the cabin
+                    b(0.0, 80.0, c1 + 60, d, belt, belt + 300, col); b(w - 80, w, c1 + 60, d, belt, belt + 300, col)
+                    b(0.0, w, d - 80, d, belt, belt + 300, col)
+                }
+                b(w * 0.4, w * 0.6, -12.0, 0.0, 450.0, 560.0, 0xD9D9D9)        // the badge on the grille
                 b(150.0, 450.0, -10.0, 0.0, 600.0, 720.0, 0xF4F1D0); b(w - 450, w - 150, -10.0, 0.0, 600.0, 720.0, 0xF4F1D0) // headlights
                 b(150.0, 400.0, d, d + 10, 620.0, 720.0, 0xC0392B); b(w - 400, w - 150, d, d + 10, 620.0, 720.0, 0xC0392B)  // rear lights
             }

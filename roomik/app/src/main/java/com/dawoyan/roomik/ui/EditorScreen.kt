@@ -1875,7 +1875,22 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
             drawPath(pth, if (on) accent else Color(0xFF6B6F78), style = Stroke(if (on) 3.dp.toPx() else 1.dp.toPx()))
             if (i.w * ed.scale > 56.dp.toPx() && i.d * ed.scale > 20.dp.toPx())
-                label(tm, itemNames[i.kind] ?: "", ed.toScreen(P(i.x.toDouble(), i.y.toDouble())), TextStyle(fontSize = 10.sp, color = Color(0xFF30343C), textAlign = TextAlign.Center), null)
+                label(tm, if (i.kind == "car") com.dawoyan.roomik.core.Cars.of(i).brand else itemNames[i.kind] ?: "", ed.toScreen(P(i.x.toDouble(), i.y.toDouble())),
+                    TextStyle(fontSize = 10.sp, color = if (i.kind == "car") Color.White else Color(0xFF30343C), textAlign = TextAlign.Center, fontWeight = if (i.kind == "car") FontWeight.Bold else null),
+                    if (i.kind == "car") Color(0x99000000) else null)
+        }
+        // on the ground floor: the cars and things of the yard (🌳 Ground) too, as they stand round the house
+        if (vm.floor != SITE && vm.floor == (vm.root?.groundFloor ?: 0)) vm.root?.site?.let { site ->
+            for (i in site.items) {
+                for (part in Furniture.parts(i).sortedBy { it.z1 }) {
+                    val pp = path(part.corners)
+                    drawPath(pp, Color(0xFF000000 or part.color.toLong()).copy(alpha = 0.85f))
+                    drawPath(pp, Color(0x40000000), style = Stroke(0.7.dp.toPx()))
+                }
+                if (i.kind == "car" && i.w * ed.scale > 40.dp.toPx())
+                    label(tm, com.dawoyan.roomik.core.Cars.of(i).brand, ed.toScreen(P(i.x.toDouble(), i.y.toDouble())),
+                        TextStyle(fontSize = 10.sp, color = Color.White, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold), Color(0x99000000))
+            }
         }
         // 3D models seen from above, in their colours, the far (low) faces first
         if (Layer.FURNITURE !in vm.hidden) for (m in plan.models) {
@@ -2624,7 +2639,7 @@ private fun AreaChip(ed: EditorState) {
 
 /** Whether [i] is drawn: always in the Interior menu (radiators also in Systems), elsewhere as View says. */
 private fun itemShown(vm: AppViewModel, ed: EditorState, i: com.dawoyan.roomik.core.Item): Boolean =
-    ed.scope == Tool.INTERIOR || (i.kind == "radiator" && ed.scope == Tool.SYSTEMS) || if (i.kind in FITTINGS) vm.showFittings else vm.showFurniture
+    ed.scope == Tool.INTERIOR || ed.scope == Tool.YARD || i.kind in Catalog.outdoor || (i.kind == "radiator" && ed.scope == Tool.SYSTEMS) || if (i.kind in FITTINGS) vm.showFittings else vm.showFurniture
 
 /** On a board (or a riser bringing its cables): the drawn lines leaving it and their cable, opening the list. */
 @Composable
@@ -4111,6 +4126,11 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                 }
                 item != null -> {
                     Text(itemName(item.kind), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // a car: its make (and colour); a tap gives the next one
+                    if (item.kind == "car") AssistChip(onClick = { vm.commit(PlanOps.updateItem(plan, item.copy(variant = item.variant + 1))) },
+                        label = { Text("🚗 " + com.dawoyan.roomik.core.Cars.of(item).brand, maxLines = 1) },
+                        leadingIcon = { Box(Modifier.size(14.dp).background(Color(0xFF000000 or com.dawoyan.roomik.core.Cars.of(item).color.toLong()), androidx.compose.foundation.shape.CircleShape).border(1.dp, Color.Gray, androidx.compose.foundation.shape.CircleShape)) },
+                        modifier = Modifier.padding(end = 4.dp))
                     AssistChip(onClick = { editItem = true }, label = { Text(cm(item.w.toDouble()) + " × " + cm(item.d.toDouble())) })
                     PropsRow(Modifier.padding(start = 4.dp)) {
                         AssistChip(onClick = { itemH = true }, label = { Text("↕ " + cm(item.h.toDouble())) })

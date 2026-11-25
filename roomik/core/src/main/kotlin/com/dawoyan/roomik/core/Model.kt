@@ -355,7 +355,9 @@ data class Model3D(
 @Serializable
 data class Item(val id: Int, val kind: String, val x: Int, val y: Int, val w: Int, val d: Int, val h: Int, val rot: Int = 0,
     /** How high above the floor it hangs, mm (an air conditioner on a wall); 0: standing on the floor. */
-    val z: Int = 0)
+    val z: Int = 0,
+    /** Which one of its kind: for a car, its make, colour and body ([Cars.of]). */
+    val variant: Int = 0)
 
 @Serializable
 data class Plan(

@@ -417,7 +417,9 @@ object PlanOps {
         val c = Catalog.of(kind)
         // stairs reach the floor above; a chimney goes up through the roof
         val h = when (c.id) { STAIRS -> plan.wallHeight + SLAB; "chimney" -> plan.wallHeight + 2200; else -> c.h }
-        val item = Item((plan.items.maxOfOrNull { it.id } ?: 0) + 1, c.id, x, y, c.w, c.d, h, z = c.z)
+        // every new car is the next make and colour
+        val variant = if (c.id == "car") plan.items.count { it.kind == "car" } + 1 else 0
+        val item = Item((plan.items.maxOfOrNull { it.id } ?: 0) + 1, c.id, x, y, c.w, c.d, h, z = c.z, variant = variant)
         return plan.copy(items = plan.items + Interior.keepOffWalls(plan, item))
     }
 
