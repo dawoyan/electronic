@@ -102,7 +102,8 @@ fun View3DScreen(vm: AppViewModel) {
     // What is shown: the whole house (null), or one floor on its own. Walking inside is on that floor, or on the one
     // being edited when the whole house is shown.
     // a thing picked on the plan: its floor is shown, so no roof or floor above hides it
-    var shown by remember { mutableStateOf<Int?>(vm.mark3d?.level?.takeIf { it in root.floorRange && (root.floors.isNotEmpty() || root.basements.isNotEmpty()) }
+    val allMarks = remember { (listOfNotNull(vm.mark3d) + vm.marks).distinct() }
+    var shown by remember { mutableStateOf<Int?>(allMarks.map { it.level }.distinct().singleOrNull()?.takeIf { it in root.floorRange && (root.floors.isNotEmpty() || root.basements.isNotEmpty()) }
         ?: if (root.floors.isEmpty() && root.basements.isEmpty()) vm.floor else null) }
     val floorNo = shown ?: vm.floor
     val plan = root.floor(floorNo)
@@ -110,8 +111,8 @@ fun View3DScreen(vm: AppViewModel) {
     var cutaway by remember { mutableStateOf(root.allFloors.none { it.roofs.isNotEmpty() }) }
     val hidden = vm.hidden + if (cutaway) setOf(com.dawoyan.roomik.core.Layer.ROOF) else emptySet()
     var ghost by remember { mutableStateOf(false) }
-    val mark = vm.mark3d
-    fun meshFor(h: Set<com.dawoyan.roomik.core.Layer>) = shown?.let { Mesh.build(root, it, it, markClashes = true, hidden = h, mark = mark) } ?: Mesh.build(root, root.floors.size, markClashes = true, hidden = h, mark = mark)
+    val mark = allMarks.ifEmpty { null }
+    fun meshFor(h: Set<com.dawoyan.roomik.core.Layer>) = shown?.let { Mesh.build(root, it, it, markClashes = true, hidden = h, marks = mark.orEmpty()) } ?: Mesh.build(root, root.floors.size, markClashes = true, hidden = h, marks = mark.orEmpty())
     val renderer = remember(root, shown) {
         val mesh = meshFor(hidden)
         // "Low walls" cuts the top storey shown, not the one being edited

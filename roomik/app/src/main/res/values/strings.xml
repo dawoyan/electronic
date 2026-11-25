@@ -509,4 +509,6 @@
     <string name="area_level_cm">Level, cm (−60 lower, +40 higher)</string>
     <string name="level_area">Level area</string>
     <string name="s_ground">Ground (no cover)</string>
+    <string name="blink_mode">Blink: tap things to make them blink</string>
+    <string name="blink_hint">✨ Tap things on the plan: each one blinks here and in 3D. Tap ✨ again to stop.</string>
 </resources>

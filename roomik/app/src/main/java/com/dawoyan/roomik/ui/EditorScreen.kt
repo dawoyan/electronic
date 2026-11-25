@@ -214,6 +214,7 @@ import com.dawoyan.roomik.core.Rooms
 import com.dawoyan.roomik.core.WallShapes
 import com.dawoyan.roomik.core.dot
 import kotlin.math.abs
+import kotlinx.coroutines.flow.drop
 import kotlin.math.roundToInt
 
 enum class Tool { SELECT, WALL, PILLAR, ROOM, DOOR, WINDOW, STAIRS, ROOF, PLATFORM, FENCE, PLACE, ELECTRIC, INTERIOR, YARD, SYSTEMS, GATE, ROAD }
@@ -846,6 +847,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(450), androidx.compose.animation.core.RepeatMode.Reverse), label = "clash",
     )
     val kw = " " + stringResource(R.string.kw)
+    // ✨ blink mode: each thing tapped joins the blinking ones; tapped again, it stops
+    LaunchedEffect(ed) {
+        androidx.compose.runtime.snapshotFlow { ed.sel }.drop(1).collect { sel ->
+            if (vm.blinkMode) markOf(sel, vm.floor)?.let { m -> vm.marks = if (m in vm.marks) vm.marks - m else vm.marks + m }
+        }
+    }
+    val blinkPhase by androidx.compose.animation.core.rememberInfiniteTransition(label = "marks").animateFloat(
+        0f, 1f, androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(1600, easing = androidx.compose.animation.core.LinearEasing)), label = "marks",
+    )
     // each model's top view, made once: paths in its own mm with their shaded colours
     val modelTops = remember(plan.models) { plan.models.associate { m -> m.id to topShapes(m) } }
     val placeWord = stringResource(R.string.place)
@@ -2543,6 +2553,22 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 label(tm, cm((q - p).len), Offset(b.x, b.y - 44.dp.toPx()), big, accent)
             }
         }
+        // ✨ things set blinking: filled and outlined, pulsing from yellow to red
+        if (vm.marks.isNotEmpty()) {
+            val col = androidx.compose.ui.graphics.lerp(Color(0xFFFFD91A), Color(0xFFFF2A1A), if (blinkPhase < 0.5f) 0f else 1f)
+            val a = 0.25f + 0.6f * (0.5f + 0.5f * kotlin.math.sin(blinkPhase * 2f * Math.PI.toFloat()))
+            for (m in vm.marks) if (m.level == vm.floor) for (poly in markShapes(plan, rooms, shapes, m)) {
+                if (poly.size == 1) {
+                    val c = ed.toScreen(poly[0])
+                    drawCircle(col.copy(alpha = a), 16.dp.toPx(), c)
+                    drawCircle(col, 16.dp.toPx(), c, style = Stroke(3.dp.toPx()))
+                    continue
+                }
+                val path = Path().apply { poly.forEachIndexed { i, q -> val o = ed.toScreen(q); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() }
+                drawPath(path, col.copy(alpha = a * 0.7f))
+                drawPath(path, col, style = Stroke(3.dp.toPx()))
+            }
+        }
         // a room tapped in Electrics or Systems (or outside the house): an arrow looking at each of its walls
         if (ed.scope == Tool.ELECTRIC || ed.scope == Tool.SYSTEMS) ed.look?.let { faces ->
             val byId = shapes.associateBy { it.wall.id }
@@ -3263,6 +3289,22 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     ed.itemKind = null; ed.yardKind = null; ed.systemMode = ""; ed.roadArea = false; vm.assetToPlace = null
                     if (!on) ed.area = false
                 }, label = { Text("✋", fontSize = 20.sp) }, modifier = Modifier.semantics { contentDescription = selectWord })
+                // ✨ Blink: every thing tapped while it is on keeps blinking, here and in 3D; off clears them
+                val blinkWord = stringResource(R.string.blink_mode)
+                val blinkHint = stringResource(R.string.blink_hint)
+                FilterChip(vm.blinkMode, onClick = {
+                    val on = !vm.blinkMode
+                    if (on) {
+                        finishDrawing(vm, ed)
+                        ed.tool = Tool.SELECT; ed.selectOnly = ed.category; ed.moveMode = false; ed.idle = false
+                        ed.pointKind = null; ed.cableMode = false; ed.routeFrom = null; ed.linking = null
+                        ed.itemKind = null; ed.yardKind = null; ed.systemMode = ""; ed.roadArea = false; vm.assetToPlace = null
+                        markOf(ed.sel, vm.floor)?.let { m -> if (m !in vm.marks) vm.marks = vm.marks + m }
+                        android.widget.Toast.makeText(context, blinkHint, android.widget.Toast.LENGTH_SHORT).show()
+                    } else vm.marks = emptyList()
+                    vm.blinkMode = on
+                }, label = { Text(if (vm.blinkMode && vm.marks.isNotEmpty()) "✨ ${vm.marks.size}" else "✨", fontSize = 18.sp) },
+                    modifier = Modifier.semantics { contentDescription = blinkWord })
                 // ✋ Select stays in place; the rest of the row scrolls beside it
                 Row(Modifier.weight(1f).hScroll().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (ed.tool == Tool.SELECT && ed.moveMode && ed.category == Tool.WALL) AreaChip(ed)
@@ -5171,5 +5213,35 @@ fun markOf(sel: Sel?, floor: Int): com.dawoyan.roomik.core.Mark? = when (sel) {
     is Sel.ModelSel -> com.dawoyan.roomik.core.Mark(floor, "model", sel.id)
     is Sel.PointSel -> com.dawoyan.roomik.core.Mark(floor, "point", sel.id)
     is Sel.RoadSel -> com.dawoyan.roomik.core.Mark(floor, "road", sel.id)
+    is Sel.OpeningSel -> com.dawoyan.roomik.core.Mark(floor, "opening", sel.id)
+    is Sel.FenceSel -> com.dawoyan.roomik.core.Mark(floor, "fence", sel.id)
+    is Sel.RoofSel -> com.dawoyan.roomik.core.Mark(floor, "roof", sel.id)
     else -> null
+}
+
+/** The outlines (plan mm) of a thing blinking on this level's [plan]; a device is a single point. */
+private fun markShapes(plan: Plan, rooms: List<Room>, shapes: List<com.dawoyan.roomik.core.WallShape>, m: com.dawoyan.roomik.core.Mark): List<List<P>> {
+    fun band(a: P, b: P, half: Double): List<P> { val n = (b - a).norm().left() * half; return listOf(a + n, b + n, b - n, a - n) }
+    fun rect(x1: Int, y1: Int, x2: Int, y2: Int) = listOf(P(x1.toDouble(), y1.toDouble()), P(x2.toDouble(), y1.toDouble()), P(x2.toDouble(), y2.toDouble()), P(x1.toDouble(), y2.toDouble()))
+    fun nodes(ns: List<com.dawoyan.roomik.core.Node>) = ns.map { P(it.x.toDouble(), it.y.toDouble()) }
+    return when (m.what) {
+        "wall" -> shapes.filter { it.wall.id == m.id }.map { it.outline }
+        "room" -> rooms.filter { r -> m.at?.let { Geo.inside(it, r.polygon) } == true }.take(1).map { it.polygon }
+        "stair" -> plan.stairs.filter { it.id == m.id }.flatMap { Stairs.shape(plan, it).pieces }
+        "pillar" -> plan.pillars.filter { it.id == m.id }.map { Pillars.corners(it) }
+        "platform" -> plan.platforms.filter { it.id == m.id }.map { Platforms.corners(it) }
+        "item" -> plan.items.filter { it.id == m.id }.map { Interior.corners(it) }
+        "model" -> plan.models.filter { it.id == m.id }.map { Models.corners(it) }
+        "roof" -> plan.roofs.filter { it.id == m.id }.map { rect(it.x1, it.y1, it.x2, it.y2) }
+        "road" -> plan.roads.filter { it.id == m.id }.flatMap { r ->
+            val ps = nodes(r.points)
+            if (r.closed) listOf(ps) else ps.zipWithNext { a, b -> band(a, b, r.width / 2.0) } }
+        "fence" -> plan.fences.filter { it.id == m.id }.flatMap { f -> nodes(f.points).zipWithNext { a, b -> band(a, b, 150.0) } }
+        "opening" -> Interior.openings(plan).values.flatten().filter { it.opening.id == m.id }.mapNotNull { c ->
+            val a = plan.pos(c.wall.a) ?: return@mapNotNull null; val b = plan.pos(c.wall.b) ?: return@mapNotNull null
+            val d = (b - a).norm()
+            band(a + d * c.t0, a + d * c.t1, c.wall.thickness / 2.0 + 60) }
+        "point" -> plan.points.filter { it.id == m.id }.map { listOf(P(it.x.toDouble(), it.y.toDouble())) }
+        else -> emptyList()
+    }
 }

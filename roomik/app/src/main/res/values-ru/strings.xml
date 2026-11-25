@@ -509,4 +509,6 @@
     <string name="area_level_cm">Уровень, см (−60 ниже, +40 выше)</string>
     <string name="level_area">Перепад уровня</string>
     <string name="s_ground">Земля (без покрытия)</string>
+    <string name="blink_mode">Мигание: нажимайте на объекты</string>
+    <string name="blink_hint">✨ Нажимайте на объекты плана: каждый мигает здесь и в 3D. Нажмите ✨ ещё раз, чтобы выключить.</string>
 </resources>

@@ -50,9 +50,10 @@ class Mesh(
         /** Floors [from]..[upTo] of [root]; by default from the lowest basement. */
         fun build(root: Plan, upTo: Int = 0, from: Int = Int.MIN_VALUE, markClashes: Boolean = false, hidden: Set<Layer> = emptySet(),
             /** The thing picked on the plan: drawn so the 3D view can make it blink. */
-            mark: Mark? = null): Mesh {
-            /** True while the vertices of the [mark]ed thing are made: their red channel is lifted by 2 for the shader. */
+            marks: List<Mark> = emptyList()): Mesh {
+            /** True while the vertices of a [marks]ed thing are made: their red channel is lifted by 2 for the shader. */
             var hl = false
+            fun marked(l: Int, w: String, i: Int) = marks.any { it.isIt(l, w, i) }
             val out = ArrayList<Float>(8192)
             val ceilings = ArrayList<Float>(1024)
             var target = out
@@ -116,7 +117,7 @@ class Mesh(
             if (ground > 0) {
                 var lift = 0.05f
                 for (j in root.levels) for (rd in root.floor(j).roads) {
-                    hl = mark?.isIt(j, "road", rd.id) == true
+                    hl = marked(j, "road", rd.id)
                     val pts = rd.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     val hw = rd.width / 2.0; val col = rd.surface.color
                     // a path lying in a dip goes down with it
@@ -186,6 +187,10 @@ hl = false
             baseDm = Math.round(base * 10)
             val h = plan.wallHeight / 1000f
             val rooms = Rooms.detect(plan)
+            // a picked room blinks with its walls too: its floor is often hidden behind them
+            val roomWalls = rooms.filter { r -> marks.any { it.level == fi && it.what == "room" && it.at != null && Geo.inside(it.at, r.polygon) } }
+                .flatMap { r -> (r.nodeIds + r.nodeIds.first()).zipWithNext().map { (x, y) -> setOf(x, y) } }.toSet()
+                .let { edges -> plan.walls.filter { setOf(it.a, it.b) in edges }.map { it.id }.toSet() }
             fun roomAt(p: P): Int = roomNo(fi, rooms.indexOfFirst { Geo.inside(p, it.polygon) })
             /** A vertical quad; its face looks to the right of p→q. Wall faces take the room they look into. */
             fun quad(p: P, q: P, y0: Float, y1: Float, c: Int, lookRoom: Boolean = false) {
@@ -243,7 +248,7 @@ hl = false
             kind = KIND_PLAIN
             rooms.forEachIndexed { index, r ->
                 room = roomNo(fi, index)
-                hl = mark?.let { it.level == fi && it.what == "room" && it.at != null && Geo.inside(it.at, r.polygon) } == true
+                hl = marks.any { it.level == fi && it.what == "room" && it.at != null && Geo.inside(it.at, r.polygon) }
                 // the stairwell from the floor below is left open
                 val fill = Stairs.fillAround(r.polygon, if (!onSite && fi > -root.basements.size) Stairs.wells(root.floor(fi - 1)) else emptyList())
                 if (!onSite && (fi != -root.basements.size || low > fi)) for ((a, b, cc) in fill) { v(cc, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(b, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(a, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4) }
@@ -290,7 +295,7 @@ hl = false
             }
             val outerWalls = HashSet<Int>()
             for (s in WallShapes.build(plan)) {
-                hl = mark?.isIt(fi, "wall", s.wall.id) == true
+                hl = marked(fi, "wall", s.wall.id) || s.wall.id in roomWalls
                 val red = s.wall.id in clashing
                 // a full-height wall under another floor goes on up through the slab, so floors meet without a gap
                 val h = (plan.heightOf(s.wall) + if (fi < root.floors.size && s.wall.height == null) SLAB else 0) / 1000f
@@ -398,6 +403,7 @@ hl = false
                 val h = plan.heightOf(w) / 1000f
                 val d = (b - a).norm()
                 val o = cut.opening
+                hl = marked(fi, "opening", o.id)
                 val y0 = o.sill / 1000f
                 val y1 = ((o.sill + o.height) / 1000f).coerceAtMost(h)
                 room = -1
@@ -419,6 +425,10 @@ hl = false
                     room = roomAt(c)
                     box(rect(c, leaf, (cut.t1 - cut.t0) / 2, 20.0), 0f, y1, 0x9C6B3F)
                 }
+                // a picked passage has nothing of its own: a sill strip shows where it is
+                if (hl && o.kind != OpeningKind.WINDOW && o.kind != OpeningKind.DOOR && o.kind != OpeningKind.GATE)
+                    box(rect(a + d * ((cut.t0 + cut.t1) / 2), d, (cut.t1 - cut.t0) / 2, w.thickness / 2.0 + 10), 0f, 0.02f, 0xFFFFFF)
+                hl = false
             }
 
             kind = KIND_WALL
@@ -428,7 +438,7 @@ hl = false
                 b.stairs.filter { !it.fromGround && Stairs.rise(b, it) > b.wallHeight }.map { it to b } } else emptyList()
             for ((st, sp) in plan.stairs.map { it to plan } + upFromBelow) {
                 val below = sp !== plan
-                hl = !below && mark?.isIt(fi, "stair", st.id) == true
+                hl = !below && marked(fi, "stair", st.id)
                 if (below) { base = root.elevation(fi - 1) / 1000f; baseDm = Math.round(base * 10) }
                 val shp = Stairs.shape(sp, st)
                 val low = (Stairs.base(sp, st) / 1000).toFloat()
@@ -458,14 +468,17 @@ hl = false
                 rooms.forEachIndexed { index, r ->
                     if (r.info?.warmFloor != true) return@forEachIndexed
                     room = roomNo(fi, index)
+                    hl = marks.any { it.level == fi && it.what == "room" && it.at != null && Geo.inside(it.at, r.polygon) }
                     for ((a, b, cc) in Stairs.fillAround(r.inner, wells)) { v(a, 0.004f, 0f, 1f, 0f, 0xF2B07E); v(b, 0.004f, 0f, 1f, 0f, 0xF2B07E); v(cc, 0.004f, 0f, 1f, 0f, 0xF2B07E) }
                 }
             }
+            hl = false
 
             // Roofs: slopes in roof-tile colour, gable ends like the walls.
             if (Layer.ROOF !in hidden) {
                 kind = KIND_COVER; room = -1
                 for (rf in plan.roofs) for (face in Roofs.faces(rf, Roofs.baseOf(plan, rf))) {
+                    hl = marked(fi, "roof", rf.id)
                     val pts = face.pts
                     val col = if (face.gable) 0xE4DED3 else rf.shownColor
                     for (k in 1 until pts.size - 1) tri3(pts[0], pts[k], pts[k + 1], col)
@@ -493,11 +506,12 @@ hl = false
                 }
             }
 
+            hl = false
             // Platforms: balconies, terraces, decks at their height, railings on the open sides.
             kind = KIND_PLAIN
             for (pf in plan.platforms) {
                 room = -1
-                hl = mark?.isIt(fi, "platform", pf.id) == true
+                hl = marked(fi, "platform", pf.id)
                 val groundZ = (root.groundMm - root.elevation(fi)).toDouble()
                 for (part in Platforms.parts(plan, pf, groundZ)) box(part.corners, (part.z0 / 1000).toFloat(), (part.z1 / 1000).toFloat(), part.color)
             }
@@ -508,24 +522,27 @@ hl = false
             for (pl in plan.pillars) {
                 if (Pillars.inWall(plan, pl)) continue
                 room = -1
-                hl = mark?.isIt(fi, "pillar", pl.id) == true
+                hl = marked(fi, "pillar", pl.id)
                 val ph = (Pillars.height(plan, pl) + if (fi < root.floors.size && pl.height == null) SLAB else 0) / 1000f
                 box(Pillars.corners(pl), 0f, ph, 0xC4BFB5)
             }
 hl = false
 
             // Fences: posts and an infill that looks like the kind.
+            hl = false
             // Fences on the ground: all of them, once, whenever the ground is shown, whichever level they were drawn on.
             // Fences higher up (round a terrace, a flat roof, a deck) stand there, with their floor.
             if (Layer.FENCES !in hidden) {
                 kind = KIND_PLAIN; room = -1
                 val here = ArrayList<Pair<Fence, Double>>()
+                val fenceLevel = HashMap<Fence, Int>()
                 if (ground > 0 && fi == levels.first()) {
                     val g = (root.groundMm - root.elevation(fi)).toDouble()
-                    for (j in root.floorRange + listOfNotNull(root.site?.let { SITE })) for (f in root.floor(j).fences) if (Fences.grounded(root, j, f)) here += f to g
+                    for (j in root.floorRange + listOfNotNull(root.site?.let { SITE })) for (f in root.floor(j).fences) if (Fences.grounded(root, j, f)) { here += f to g; fenceLevel[f] = j }
                 }
                 if (fi != SITE) for (f in plan.fences) if (!Fences.grounded(root, fi, f)) here += f to Fences.standsAt(root, fi, f)
                 for ((f, g) in here) for ((pi, part) in Fences.parts(f).withIndex()) {
+                    hl = marked(fenceLevel[f] ?: fi, "fence", f.id)
                     box(part.corners, ((part.z0 + g) / 1000).toFloat(), ((part.z1 + g) / 1000).toFloat(), part.color)
                     val clad = part.clad ?: continue
                     val c = part.corners
@@ -544,6 +561,7 @@ hl = false
                 }
             }
 
+            hl = false
             // House systems: pipes and cables as thin bars at their height.
             kind = KIND_PLAIN
             for (pipe in plan.pipes) {
@@ -563,7 +581,7 @@ hl = false
             kind = KIND_PLAIN
             for (i in if (Layer.FURNITURE in hidden) emptyList() else plan.items) {
                 room = roomAt(P(i.x.toDouble(), i.y.toDouble()))
-                hl = mark?.isIt(fi, "item", i.id) == true
+                hl = marked(fi, "item", i.id)
                 val c = Interior.corners(i)
                 // on the ground round the house, a thing standing in a dip goes down with it
                 val dz = if (fi == SITE || fi == root.groundFloor) dipDrop(P(i.x.toDouble(), i.y.toDouble())) else 0f
@@ -582,7 +600,7 @@ hl = false
             // 3D models (from Idea 3D): their triangles as they are, turned and placed on this level
             if (Layer.FURNITURE !in hidden) for (m in plan.models) {
                 room = roomAt(P(m.x.toDouble(), m.y.toDouble()))
-                hl = mark?.isIt(fi, "model", m.id) == true
+                hl = marked(fi, "model", m.id)
                 val mdz = if (fi == SITE || fi == root.groundFloor) dipDrop(P(m.x.toDouble(), m.y.toDouble())) * 1000f else 0f
                 val a = Math.toRadians(m.rot.toDouble()); val ca = Math.cos(a).toFloat(); val sa = Math.sin(a).toFloat()
                 for (part in m.parts) {
@@ -609,7 +627,7 @@ hl = false
             // Electrical points: plates on the wall at their height (they go down with a lowered wall), lamps hanging.
             val lights = ArrayList<Light>()
             for (p in if (Layer.ELECTRIC in hidden) emptyList() else Interior.place(plan)) {
-                hl = mark?.isIt(fi, "point", p.point.id) == true
+                hl = marked(fi, "point", p.point.id)
                 if (p.point.kind == PointKind.LAMP) {
                     kind = KIND_PLAIN
                     room = roomAt(p.face)

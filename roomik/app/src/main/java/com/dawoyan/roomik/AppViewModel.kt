@@ -157,6 +157,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var insideAt: P? = null
     /** What was picked on the plan when 3D was opened: it blinks there. */
     var mark3d by mutableStateOf<com.dawoyan.roomik.core.Mark?>(null)
+    /** ✨ Blink mode: things tapped on the plan are added to [marks], which blink on the plan and in 3D. */
+    var blinkMode by mutableStateOf(false)
+    var marks by mutableStateOf<List<com.dawoyan.roomik.core.Mark>>(emptyList())
     /** A room the editor should select and show, by its lasting id; set by a link from elektronik. */
     var focusRoom by mutableStateOf<String?>(null)
 
