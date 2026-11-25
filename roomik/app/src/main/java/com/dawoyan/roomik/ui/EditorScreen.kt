@@ -981,7 +981,9 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 if ((ok(Tool.INTERIOR) || sc == Tool.YARD) && Layer.FURNITURE !in vm.hidden) p.models.lastOrNull {
                     Models.covers(it, w) && (sc != Tool.YARD || it.yard != null)
                 }?.let { out += Sel.ModelSel(it.id) }
-                if (ok(Tool.INTERIOR) && Layer.FURNITURE !in vm.hidden) p.items.lastOrNull { Geo.inside(w, Interior.corners(it)) && (sc == Tool.INTERIOR || itemShown(vm, ed, it)) }?.let { out += Sel.ItemSel(it.id) }
+                // furniture in Interior; cars and the yard's things in Backyard too (cars even with furniture hidden)
+                if (ok(Tool.INTERIOR) || sc == Tool.YARD) p.items.lastOrNull { Geo.inside(w, Interior.corners(it)) &&
+                    (Layer.FURNITURE !in vm.hidden || it.kind in Catalog.outdoor) && (sc == Tool.INTERIOR || sc == Tool.YARD || itemShown(vm, ed, it)) }?.let { out += Sel.ItemSel(it.id) }
                 if (ok(Tool.PILLAR) || sc == Tool.WALL) p.pillars.lastOrNull { Pillars.covers(it, w, (wallR / ed.scale).toDouble() * 0.5) }?.let { out += Sel.PillarSel(it.id) }
                 if (ok(Tool.WALL)) p.walls.map { it to Geo.distToSegment(w, p.pos(it.a) ?: w, p.pos(it.b) ?: w) }
                     .filter { (wall, d) -> d <= maxOf(wall.thickness / 2.0, (wallR / ed.scale).toDouble()) }
@@ -1722,6 +1724,17 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                                     return@awaitEachGesture
                                 }
                             } else { ed.lastTap = now to start; ed.selBeforeTap = ed.sel }
+                            // a car (or other thing) of the yard tapped on the ground floor plan: Backyard opens with it picked
+                            if (h == null && vm.floor != SITE && vm.floor == (vm.root?.groundFloor ?: 0)) {
+                                val yardItem = vm.root?.site?.items?.lastOrNull { Geo.inside(w, Interior.corners(it)) }
+                                if (yardItem != null) {
+                                    finishDrawing(vm, ed)
+                                    ed.floorBeforeYard = vm.floor; vm.selectFloor(SITE); ed.outdoor = true
+                                    ed.category = Tool.YARD; ed.tool = Tool.SELECT; ed.selectOnly = Tool.YARD; ed.moveMode = false
+                                    ed.sel = Sel.ItemSel(yardItem.id); ed.linking = null
+                                    return@awaitEachGesture
+                                }
+                            }
                             // a cable tapped again once picked: into Edit, its turns can be dragged (a new one: just picked)
                             if (h is Sel.RouteSel) ed.editRouteId = h.id
                             // corners picked belong to the grass area picked
@@ -4125,21 +4138,20 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deleteModel(plan, model.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
                 item != null -> {
-                    Text(itemName(item.kind), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.kind != "car") Text(itemName(item.kind), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // a car: its make (and colour); a tap gives the next one
                     if (item.kind == "car") AssistChip(onClick = { vm.commit(PlanOps.updateItem(plan, item.copy(variant = item.variant + 1))) },
                         label = { Text("🚗 " + com.dawoyan.roomik.core.Cars.of(item).brand, maxLines = 1) },
                         leadingIcon = { Box(Modifier.size(14.dp).background(Color(0xFF000000 or com.dawoyan.roomik.core.Cars.of(item).color.toLong()), androidx.compose.foundation.shape.CircleShape).border(1.dp, Color.Gray, androidx.compose.foundation.shape.CircleShape)) },
                         modifier = Modifier.padding(end = 4.dp))
                     AssistChip(onClick = { editItem = true }, label = { Text(cm(item.w.toDouble()) + " × " + cm(item.d.toDouble())) })
-                    PropsRow(Modifier.padding(start = 4.dp)) {
-                        AssistChip(onClick = { itemH = true }, label = { Text("↕ " + cm(item.h.toDouble())) })
-                        AssistChip(onClick = { itemZ = true }, label = { Text("↥ " + cm(item.z.toDouble())) })
-                    }
                     // to shape it in Idea 3D; sent back, it comes in its place as a 3D model
                     val itemTitle = itemName(item.kind)
-                    AssistChip(onClick = { sendToIdea3d(context, Models.ofItem(item), itemTitle + " #rk${vm.floor}i${item.id}") },
-                        label = { Text("✎ Idea 3D") }, modifier = Modifier.padding(start = 4.dp))
+                    PropsRow(Modifier.weight(1f, fill = false).padding(start = 4.dp)) {
+                        AssistChip(onClick = { itemH = true }, label = { Text("↕ " + cm(item.h.toDouble())) })
+                        AssistChip(onClick = { itemZ = true }, label = { Text("↥ " + cm(item.z.toDouble())) })
+                        AssistChip(onClick = { sendToIdea3d(context, Models.ofItem(item), itemTitle + " #rk${vm.floor}i${item.id}") }, label = { Text("✎ Idea 3D") })
+                    }
                     IconButton(onClick = { vm.commit(PlanOps.updateItem(plan, item.copy(rot = (item.rot + 90) % 360))) }) { Icon(Icons.Default.RotateRight, stringResource(R.string.rotate)) }
                     IconButton(onClick = { ed.sel = null; vm.commit(PlanOps.deleteItem(plan, item.id)) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
                 }
