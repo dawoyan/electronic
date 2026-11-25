@@ -316,7 +316,9 @@ enum class Surface(val color: Int) { ASPHALT(0x4A4D52), CONCRETE(0xB9B6AE), PAVE
 
 /** A road, drive or path on the ground: along [points] (plan mm), [width] mm wide, of [surface]. */
 @Serializable
-data class Road(val id: Int, val points: List<Node>, val width: Int = 3500, val surface: Surface = Surface.ASPHALT, val closed: Boolean = false)
+data class Road(val id: Int, val points: List<Node>, val width: Int = 3500, val surface: Surface = Surface.ASPHALT, val closed: Boolean = false,
+    /** For an area (closed): how high it lies against the ground round it, mm; below 0 a dip (a sunken garden, a pit), above a raised bed. */
+    val level: Int = 0)
 
 /**
  * A place that is not a closed room: a garage drawn with open walls, a yard, a terrace. Points outside every closed room

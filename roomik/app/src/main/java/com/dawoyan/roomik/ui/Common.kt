@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -48,13 +49,18 @@ fun num(v: Double, digits: Int = 2): String = String.format(Locale.US, "%.${digi
 
 @Composable
 fun TextDialog(title: String, label: String, initial: String, numeric: Boolean = false, onDismiss: () -> Unit, onOk: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
+    // the old value comes selected, with the keyboard up: typing replaces it
+    var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(0, initial.length))) }
+    val text = value.text
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             OutlinedTextField(
-                value = text, onValueChange = { text = it }, label = { Text(label) }, singleLine = true,
+                value = value, onValueChange = { value = it }, label = { Text(label) }, singleLine = true,
+                modifier = androidx.compose.ui.Modifier.focusRequester(focus),
                 keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
             )
         },

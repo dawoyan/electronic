@@ -1784,6 +1784,15 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 while (x < right + step) { drawLine(Color(0x33406038), Offset(x, bottom + step), Offset(x + step * 0.45f, top - step), 1.dp.toPx()); x += step }
             }
         }
+        // areas lower or higher than the ground round them: shaded (darker down, lighter up), dashed edge, their level written
+        for (rd in plan.roads.filter { it.closed && it.level != 0 && it.points.size >= 3 }) {
+            val pts = rd.points.map { ed.toScreen(P(it.x.toDouble(), it.y.toDouble())) }
+            val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() }
+            drawPath(pth, if (rd.level < 0) Color(0x33000000) else Color(0x40FFFFFF))
+            drawPath(pth, Color(0xFF5A4632), style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 7f))))
+            val c = Offset(pts.map { it.x }.average().toFloat(), pts.map { it.y }.average().toFloat())
+            label(tm, (if (rd.level < 0) "↓ " else "↑ ") + levelText(rd.level) + " cm", c, TextStyle(fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xCC5A4632))
+        }
         for (i in if (Layer.FURNITURE in vm.hidden) emptyList() else plan.items) {
             if (!itemShown(vm, ed, i)) continue
             val on = sel is Sel.ItemSel && sel.id == i.id
@@ -2992,6 +3001,13 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
     val fence = (sel as? Sel.FenceSel)?.let { s -> plan.fences.firstOrNull { it.id == s.id } }
     val road = (sel as? Sel.RoadSel)?.let { s -> plan.roads.firstOrNull { it.id == s.id } }
     var roadWidth by remember { mutableStateOf(false) }
+    // an area's level against the ground round it: below 0 a dip, above a raised bed
+    var areaLevel by remember { mutableStateOf(false) }
+    if (areaLevel && road != null) TextDialog(stringResource(R.string.backyard), stringResource(R.string.area_level_cm), cm(road.level.toDouble()), numeric = false,
+        onDismiss = { areaLevel = false }) { t ->
+        areaLevel = false
+        t.replace(',', '.').replace('−', '-').trim().toDoubleOrNull()?.let { vm.commit(PlanOps.updateRoad(plan, road.copy(level = (it * 10).roundToInt().coerceIn(-10000, 10000)))) }
+    }
     if (roadWidth && road != null) TextDialog(stringResource(R.string.road), stringResource(R.string.y_width) + ", " + stringResource(R.string.cm), cm(road.width.toDouble()), numeric = true,
         onDismiss = { roadWidth = false }) { t ->
         roadWidth = false; t.replace(',', '.').toDoubleOrNull()?.let { vm.commit(PlanOps.updateRoad(plan, road.copy(width = (it * 10).roundToInt().coerceIn(300, 20000)))) }
@@ -3886,6 +3902,8 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     PropsRow(Modifier) {
                         ChipMenu(surfaceName(road.surface) + " ▾", Surface.entries.map { surfaceName(it) }) { k -> vm.commit(PlanOps.updateRoad(plan, road.copy(surface = Surface.entries[k]))) }
                         if (!road.closed) AssistChip(onClick = { roadWidth = true }, label = { Text("↔ " + cm(road.width.toDouble())) })
+                        // its level: 0 on the ground, −60 a dip 60 cm down, +40 raised
+                        if (road.closed) AssistChip(onClick = { areaLevel = true }, label = { Text("⇅ " + levelText(road.level)) })
                         else {
                             val selected = ed.yardPointIds
                             AssistChip(onClick = {
@@ -5065,3 +5083,6 @@ fun categoryOf(t: Tool): Tool = when (t) {
     Tool.SYSTEMS -> Tool.SYSTEMS
     else -> Tool.WALL
 }
+
+/** A level in cm with its sign: "−60", "+40", "0". */
+fun levelText(mm: Int): String = when { mm < 0 -> "−" + cm(-mm.toDouble()); mm > 0 -> "+" + cm(mm.toDouble()); else -> "0" }

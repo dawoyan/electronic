@@ -506,4 +506,5 @@
     <string name="light_cores">New light cables: %1$d wires</string>
     <string name="pick_source">Source</string>
     <string name="pick_source_hint">Tap the board, junction box or device that feeds it</string>
+    <string name="area_level_cm">Level, cm (−60 lower, +40 higher)</string>
 </resources>

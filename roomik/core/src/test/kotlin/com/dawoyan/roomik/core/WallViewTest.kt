@@ -171,4 +171,18 @@ class WallViewTest {
         val pts = Cables.plan(after, r)!!
         assertTrue(pts.zipWithNext().all { (a, b) -> kotlin.math.abs(a.x - b.x) < 1 || kotlin.math.abs(a.y - b.y) < 1 })
     }
+
+    @Test fun theGroundHasAHoleWhereAnAreaIsLower() {
+        val hole = listOf(P(1000.0, 1000.0), P(3000.0, 1000.0), P(3000.0, 2000.0), P(1000.0, 2000.0))
+        val pieces = Terrain.groundPieces(0.0, 0.0, 5000.0, 4000.0, listOf(hole))
+        fun area(q: List<P>) = (q[1].x - q[0].x) * (q[2].y - q[1].y)
+        // all of the ground but the hole
+        assertEquals(5000.0 * 4000 - 2000.0 * 1000, pieces.sumOf { area(it) }, 1.0)
+        // nothing over the hole
+        assertTrue(pieces.none { q -> Geo.inside(P(2000.0, 1500.0), q) })
+        // a slanted (triangular) hole: area within the row steps
+        val tri = listOf(P(1000.0, 1000.0), P(3000.0, 1000.0), P(1000.0, 3000.0))
+        val p2 = Terrain.groundPieces(0.0, 0.0, 5000.0, 4000.0, listOf(tri))
+        assertEquals(5000.0 * 4000 - 2000.0 * 2000 / 2, p2.sumOf { area(it) }, 5000.0 * 4000 * 0.002)
+    }
 }

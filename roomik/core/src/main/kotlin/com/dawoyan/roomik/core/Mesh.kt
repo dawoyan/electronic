@@ -82,7 +82,13 @@ class Mesh(
             // the ground shows when the ground floor or the floors around it are shown, not under a lone upper floor
             val ground = if (groundShown) 6 else 0
             val groundY = root.groundMm / 1000f - 0.01f
-            if (ground > 0) for (i in intArrayOf(0, 2, 1, 0, 3, 2)) v(g[i], groundY, 0f, 1f, 0f, 0x9DB58E)
+            // areas set lower than the ground (a dip, a sunken garden) are holes in it; their own floor is lower down
+            val dips = if (ground > 0) root.levels.flatMap { j -> root.floor(j).roads.filter { it.closed && it.level < 0 && it.points.size >= 3 } } else emptyList()
+            val groundPieces = if (ground > 0) Terrain.groundPieces(g[0].x, g[0].y, g[2].x, g[2].y, dips.map { d -> d.points.map { P(it.x.toDouble(), it.y.toDouble()) } }) else emptyList()
+            for (q in groundPieces) for (i in intArrayOf(0, 2, 1, 0, 3, 2)) v(q[i], groundY, 0f, 1f, 0f, 0x9DB58E)
+            val groundVerts = groundPieces.size * 6
+            /** How far down (metres, ≤ 0) the dip a thing on the ground at [p] stands in lies; 0 outside any. */
+            fun dipDrop(p: P): Float = dips.firstOrNull { d -> Geo.inside(p, d.points.map { P(it.x.toDouble(), it.y.toDouble()) }) }?.let { it.level / 1000f } ?: 0f
             // which way is north: a red arrow on the ground beside the plan, a dark blue tail to the south
             if (ground > 0) {
                 val s = Math.toRadians(root.south.toDouble())
@@ -103,10 +109,29 @@ class Mesh(
                 var lift = 0.05f
                 for (j in root.levels) for (rd in root.floor(j).roads) {
                     val pts = rd.points.map { P(it.x.toDouble(), it.y.toDouble()) }
-                    val hw = rd.width / 2.0; val col = rd.surface.color; val y = groundY + lift
+                    val hw = rd.width / 2.0; val col = rd.surface.color
+                    // a path lying in a dip goes down with it
+                    val inDip = if (rd.closed) null else dips.firstOrNull { d -> val poly = d.points.map { P(it.x.toDouble(), it.y.toDouble()) }; pts.all { Geo.inside(it, poly) } }
+                    val y = groundY + lift + (inDip?.level ?: 0) / 1000f
                     if (rd.closed && pts.size >= 3) {
-                        // Landscape areas are flat polygons: grass, gravel and paving sit directly on the site.
-                        for (k in 1 until pts.lastIndex) { v(pts[0], y, 0f, 1f, 0f, col); v(pts[k], y, 0f, 1f, 0f, col); v(pts[k + 1], y, 0f, 1f, 0f, col) }
+                        // Landscape areas are flat polygons: grass, gravel and paving sit on the site, at their own level
+                        val ly = y + rd.level / 1000f
+                        for (t in Geo.triangulate(pts)) { v(pts[t[0]], ly, 0f, 1f, 0f, col); v(pts[t[1]], ly, 0f, 1f, 0f, col); v(pts[t[2]], ly, 0f, 1f, 0f, col) }
+                        if (rd.level != 0) {
+                            // its sides: earth from the area down (or up) to the ground round it
+                            val lo = groundY + minOf(0, rd.level) / 1000f; val hi = groundY + maxOf(0, rd.level) / 1000f + lift
+                            val c = P(pts.sumOf { it.x } / pts.size, pts.sumOf { it.y } / pts.size)
+                            val earth = 0x8A6E52
+                            for (k in pts.indices) {
+                                val a = pts[k]; val b = pts[(k + 1) % pts.size]; if ((b - a).len < 1) continue
+                                var n = (b - a).norm().left(); if (dot(n, ((a + b) * 0.5) - c) < 0) n = n * -1.0
+                                // a dip's sides face into it, a raised bed's out of it
+                                if (rd.level < 0) n = n * -1.0
+                                val nx = n.x.toFloat(); val nz = n.y.toFloat()
+                                v(a, lo, nx, 0f, nz, earth); v(b, lo, nx, 0f, nz, earth); v(b, hi, nx, 0f, nz, earth)
+                                v(a, lo, nx, 0f, nz, earth); v(b, hi, nx, 0f, nz, earth); v(a, hi, nx, 0f, nz, earth)
+                            }
+                        }
                         lift += 0.003f
                         continue
                     }
@@ -510,7 +535,9 @@ class Mesh(
             for (i in if (Layer.FURNITURE in hidden) emptyList() else plan.items) {
                 room = roomAt(P(i.x.toDouble(), i.y.toDouble()))
                 val c = Interior.corners(i)
-                if (i.kind != STAIRS) { for (part in Furniture.parts(i)) box(part.corners, (part.z0 / 1000).toFloat(), (part.z1 / 1000).toFloat(), part.color); continue }
+                // on the ground round the house, a thing standing in a dip goes down with it
+                val dz = if (fi == SITE || fi == root.groundFloor) dipDrop(P(i.x.toDouble(), i.y.toDouble())) else 0f
+                if (i.kind != STAIRS) { for (part in Furniture.parts(i)) box(part.corners, (part.z0 / 1000).toFloat() + dz, (part.z1 / 1000).toFloat() + dz, part.color); continue }
                 val rise = h + SLAB / 1000f
                 val n = maxOf(2, Math.round(rise / 0.175f))
                 for (k in 0 until n) {
@@ -524,6 +551,7 @@ class Mesh(
             // 3D models (from Idea 3D): their triangles as they are, turned and placed on this level
             if (Layer.FURNITURE !in hidden) for (m in plan.models) {
                 room = roomAt(P(m.x.toDouble(), m.y.toDouble()))
+                val mdz = if (fi == SITE || fi == root.groundFloor) dipDrop(P(m.x.toDouble(), m.y.toDouble())) * 1000f else 0f
                 val a = Math.toRadians(m.rot.toDouble()); val ca = Math.cos(a).toFloat(); val sa = Math.sin(a).toFloat()
                 for (part in m.parts) {
                     val q = part.xyz
@@ -540,7 +568,7 @@ class Mesh(
                         val l = Math.sqrt((nx * nx + ny * ny + nz * nz).toDouble()).toFloat().coerceAtLeast(1e-9f)
                         nx /= l; ny /= l; nz /= l
                         for (i in intArrayOf(i0, i1, i2))
-                            v(P(m.x + px(i).toDouble(), m.y + py(i).toDouble()), (q[i + 2] + m.z) / 1000f, nx, nz, ny, part.color)
+                            v(P(m.x + px(i).toDouble(), m.y + py(i).toDouble()), (q[i + 2] + m.z + mdz) / 1000f, nx, nz, ny, part.color)
                     }
                 }
             }
@@ -614,7 +642,7 @@ class Mesh(
             }
             val open = out.size / STRIDE
             out.addAll(ceilings)
-            return Mesh(out.toFloatArray(), minX, minZ, maxX, maxZ, root.elevation(top) / 1000f + root.floor(top).wallHeight / 1000f, open, lights, ground, groundY)
+            return Mesh(out.toFloatArray(), minX, minZ, maxX, maxZ, root.elevation(top) / 1000f + root.floor(top).wallHeight / 1000f, open, lights, groundVerts, groundY)
         }
     }
 }

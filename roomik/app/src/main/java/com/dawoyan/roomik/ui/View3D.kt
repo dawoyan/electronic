@@ -745,8 +745,8 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             cutUniforms(shadowProgram, eye)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(shadowProgram, "uGhost"), if (ghostOn) 1f else 0f)
             attribs()
-            // The ground (first 6 vertices) casts nothing.
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 6, count - 6)
+            // The ground (the first vertices, cut round any dips) casts nothing.
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, mesh.groundCount, count - mesh.groundCount)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, width, height)
         }

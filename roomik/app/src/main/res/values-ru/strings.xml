@@ -506,4 +506,5 @@
     <string name="light_cores">Новые кабели освещения: %1$d жилы</string>
     <string name="pick_source">Источник</string>
     <string name="pick_source_hint">Нажмите на щит, распаечную коробку или устройство, от которого питать</string>
+    <string name="area_level_cm">Уровень, см (−60 ниже, +40 выше)</string>
 </resources>
