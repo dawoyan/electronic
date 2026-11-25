@@ -42,6 +42,12 @@ import androidx.compose.foundation.rememberScrollState
 import com.dawoyan.roomik.core.floorRange
 import com.dawoyan.roomik.core.floor
 import com.dawoyan.roomik.core.allFloors
+import com.dawoyan.roomik.core.groundFloor
+import com.dawoyan.roomik.core.groundMm
+import com.dawoyan.roomik.core.levels
+import com.dawoyan.roomik.core.Crowd
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Lightbulb
@@ -156,6 +162,24 @@ fun View3DScreen(vm: AppViewModel) {
     // the thing picked on the plan blinks yellow and red: frames keep coming while it does
     val inAir = remember(root) { root.allFloors.any { f -> f.roofs.any { !com.dawoyan.roomik.core.Roofs.supported(f, it) } } }
     LaunchedEffect(view, mark, inAir) { if (mark != null || inAir) while (true) { kotlinx.coroutines.delay(60); view.requestRender() } }
+    // people and pets walking round: on the floor shown, and in the yard when that floor is on the ground
+    LaunchedEffect(renderer) {
+        renderer.walkGround = if (floorNo == root.groundFloor) root.groundMm / 1000f else null
+        renderer.walkLevels = root.levels.flatMap { j -> root.floor(j).roads.filter { it.closed && it.level != 0 && it.points.size >= 3 }
+            .map { r -> r.points.map { P(it.x.toDouble(), it.y.toDouble()) } to r.level / 1000f } }
+        // the yard's things (cars, swings, trees…) and fences are in the way outside
+        if (floorNo == root.groundFloor) root.site?.let { site ->
+            renderer.walkObstacles = site.models.map { com.dawoyan.roomik.core.Models.corners(it) } + site.items.map { Interior.corners(it) }
+        }
+        renderer.walkBarriers = root.levels.flatMap { j -> root.floor(j).fences.flatMap { f ->
+            f.points.zipWithNext { a, b -> P(a.x.toDouble(), a.y.toDouble()) to P(b.x.toDouble(), b.y.toDouble()) } } }
+        renderer.walkChanged = true
+    }
+    LaunchedEffect(renderer, vm.people, vm.cats, vm.dogs) {
+        renderer.people = vm.people; renderer.cats = vm.cats; renderer.dogs = vm.dogs
+        if (vm.people + vm.cats + vm.dogs > 0) while (true) { kotlinx.coroutines.delay(33); view.requestRender() }
+        else view.requestRender()
+    }
     if (photosOpen) SidePhotosDialog(root.id, onChanged = { photoTick++ }) { photosOpen = false }
     // layers turned on or off: the same view gets the new mesh, so the camera stays
     LaunchedEffect(renderer, ghost) { renderer.ghost = ghost; view.requestRender() }
@@ -290,6 +314,12 @@ fun View3DScreen(vm: AppViewModel) {
                         }, label = { Text(stringResource(R.string.xray)) }, modifier = Modifier.padding(start = 6.dp),
                             leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) })
                     }
+                    // how many people, cats and dogs walk round
+                    Row(Modifier.hScroll(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        WalkerCount("🧍", vm.people) { vm.setWalkers(vm.people + it, vm.cats, vm.dogs) }
+                        WalkerCount("🐈", vm.cats) { vm.setWalkers(vm.people, vm.cats + it, vm.dogs) }
+                        WalkerCount("🐕", vm.dogs) { vm.setWalkers(vm.people, vm.cats, vm.dogs + it) }
+                    }
                     if (inside) {
                         val switches = plan.points.filter { it.kind == com.dawoyan.roomik.core.PointKind.SWITCH && plan.points.any { lamp -> lamp.kind == com.dawoyan.roomik.core.PointKind.LAMP && lamp.switchId == it.id } }
                         if (switches.isNotEmpty()) Row(Modifier.hScroll(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -366,6 +396,36 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
     /** A mesh to show instead, from the next frame (layers turned on or off); the camera stays where it is. */
     @Volatile private var nextMesh: Mesh? = null
     fun swap(m: Mesh) { nextMesh = m }
+    /** Who walks round: how many people, cats and dogs; where the ground is for them (null: indoors only). */
+    @Volatile var people = 0
+    @Volatile var cats = 0
+    @Volatile var dogs = 0
+    @Volatile var walkGround: Float? = null
+    @Volatile var walkLevels: List<Pair<List<P>, Float>> = emptyList()
+    @Volatile var walkObstacles: List<List<P>> = emptyList()
+    @Volatile var walkBarriers: List<Pair<P, P>> = emptyList()
+    /** Set when where they may walk changed: the crowd is made again. */
+    @Volatile var walkChanged = false
+    private var crowd: Crowd? = null
+    private var lastFrame = 0L
+
+    /** Moves the walkers on to now and draws them, with the scene's program and uniforms already set. */
+    private fun drawCrowd() {
+        if (people + cats + dogs == 0) { crowd = null; return }
+        if (walkChanged) { walkChanged = false; crowd = null }
+        val c = crowd ?: Crowd(plan, base, walkGround, mesh.minX, mesh.minZ, mesh.maxX, mesh.maxZ, levels = walkLevels, obstacles = walkObstacles, barriers = walkBarriers).also { crowd = it; lastFrame = 0L }
+        c.set(people, cats, dogs)
+        val now = android.os.SystemClock.uptimeMillis()
+        c.step(if (lastFrame == 0L) 0.0 else ((now - lastFrame) / 1000.0).coerceAtMost(0.1))
+        lastFrame = now
+        val v = c.vertices()
+        if (v.isEmpty()) return
+        val fb = ByteBuffer.allocateDirect(v.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(v); position(0) }
+        val stride = Mesh.STRIDE * 4
+        for (i in 0..3) { fb.position(i * 3); GLES20.glEnableVertexAttribArray(i); GLES20.glVertexAttribPointer(i, if (i == 3) 4 else 3, GLES20.GL_FLOAT, false, stride, fb) }
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, v.size / Mesh.STRIDE)
+        attribs()
+    }
     private var aspect = 1f
     private var framed = false
     private lateinit var buffer: FloatBuffer
@@ -869,6 +929,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         val ghostLoc = GLES20.glGetUniformLocation(program, "uGhost")
         GLES20.glUniform1f(ghostLoc, if (ghostOn) 1f else 0f)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count)
+        drawCrowd()
         if (ghostOn) {
             // the outer walls last, see-through, over what is inside
             GLES20.glEnable(GLES20.GL_BLEND)
@@ -1041,4 +1102,17 @@ private fun SidePhotosDialog(planId: String, onChanged: () -> Unit, onDismiss: (
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
     )
+}
+
+
+/** A count with − and + round it: [icon] and [n]; [change] gets −1 or +1. */
+@Composable
+private fun WalkerCount(icon: String, n: Int, change: (Int) -> Unit) {
+    Surface(shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline), color = Color.Transparent) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { change(-1) }, enabled = n > 0, modifier = Modifier.size(36.dp)) { Text("−", fontSize = 20.sp) }
+            Text("$icon $n", fontSize = 16.sp)
+            IconButton(onClick = { change(1) }, modifier = Modifier.size(36.dp)) { Text("+", fontSize = 20.sp) }
+        }
+    }
 }

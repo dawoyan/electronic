@@ -148,6 +148,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun showDimsOn(v: Boolean) { showDims = v; prefs.edit().putBoolean("showDims", v).apply() }
     /** Room areas (m²) written in the rooms on the plan. */
     var showAreas by mutableStateOf(prefs.getBoolean("showAreas", true)); private set
+    /** People, cats and dogs walking round in 3D. */
+    var people by mutableStateOf(prefs.getInt("people", 3)); private set
+    var cats by mutableStateOf(prefs.getInt("cats", 1)); private set
+    var dogs by mutableStateOf(prefs.getInt("dogs", 1)); private set
+    fun setWalkers(p: Int, c: Int, d: Int) {
+        people = p.coerceIn(0, 30); cats = c.coerceIn(0, 10); dogs = d.coerceIn(0, 10)
+        prefs.edit().putInt("people", people).putInt("cats", cats).putInt("dogs", dogs).apply()
+    }
     fun showAreasOn(v: Boolean) { showAreas = v; prefs.edit().putBoolean("showAreas", v).apply() }
     fun showSeeThrough(v: Boolean) { seeThrough = v; prefs.edit().putBoolean("seeThrough", v).apply() }
     /** The floor whose walls are drawn faintly under the one edited: null = the next one towards the ground, [NO_FLOOR] = none. */

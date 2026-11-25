@@ -108,6 +108,25 @@ class CoreTest {
         assertEquals(10, Stairs.shape(empty, u).flights.sumOf { it.steps })
     }
 
+    @Test fun walkersStayInsideAndNeverCrossWalls() {
+        // two rooms side by side with no door between them: nobody gets from one to the other
+        var p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
+        p = PlanOps.addRect(p, 4000, 0, 8000, 3000, 200)
+        val crowd = Crowd(p, 0f, null, 0f, 0f, 8f, 3f)
+        crowd.set(5, 1, 1)
+        assertEquals(7, crowd.walkers.size)
+        assertEquals(1, crowd.walkers.count { it.kind == WalkerKind.CHILD })
+        val side = crowd.walkers.map { it.x < 4.0 }
+        repeat(2000) { crowd.step(0.05) }
+        for ((w, left) in crowd.walkers.zip(side)) {
+            assertEquals(left, w.x < 4.0)
+            assertTrue(w.x in 0.0..8.0 && w.z in 0.0..3.0)
+        }
+        assertEquals(0, crowd.vertices().size % Mesh.STRIDE)
+        crowd.set(1, 0, 0)
+        assertEquals(1, crowd.walkers.size)
+    }
+
     @Test fun markedThingsAreLiftedForTheBlink() {
         val p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
         fun lifted(m: Mark?) = Mesh.build(p, marks = listOfNotNull(m)).data.let { d -> (d.indices step Mesh.STRIDE).count { d[it + 6] > 1.5f } }
