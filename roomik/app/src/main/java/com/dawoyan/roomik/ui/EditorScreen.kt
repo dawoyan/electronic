@@ -4213,6 +4213,9 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
         var l2 by remember { mutableStateOf(cm(stair.length2.toDouble())) }
         var h by remember { mutableStateOf(stair.rise?.let { cm(it.toDouble()) } ?: "") }
         var fromGround by remember { mutableStateOf(stair.fromGround) }
+        var bottom by remember { mutableStateOf(if (stair.bottom == 0) "0" else cm(stair.bottom.toDouble())) }
+        var steps by remember { mutableStateOf(stair.steps?.toString() ?: "") }
+        val slang = language()
         val num = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
         fun mm(t: String) = t.replace(',', '.').toDoubleOrNull()?.let { (it * 10).roundToInt() }
         AlertDialog(
@@ -4228,8 +4231,13 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                         Checkbox(fromGround, { fromGround = it })
                         Text(stringResource(R.string.stair_from_ground, cm((vm.root?.groundLevel ?: 0).toDouble())), style = MaterialTheme.typography.bodyMedium)
                     }
+                    // where the bottom step stands (−60 in a lowered area) and how high it climbs from there
+                    if (!fromGround) OutlinedTextField(bottom, { bottom = it }, label = { Text(tx(slang, "From level, cm (−60: from a lowered area)", "Начало, см (−60: из пониженной площадки)", "Սկիզբ, սմ (−60՝ իջեցված տարածքից)")) },
+                        singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Text))
                     if (!fromGround) OutlinedTextField(h, { h = it }, label = { Text(stringResource(R.string.stair_rise)) }, singleLine = true, keyboardOptions = num,
                         placeholder = { Text(cm((plan.wallHeight + com.dawoyan.roomik.core.SLAB).toDouble())) })
+                    OutlinedTextField(steps, { steps = it.filter { c -> c.isDigit() } }, label = { Text(tx(slang, "Steps (empty: by height)", "Ступеней (пусто: по высоте)", "Աստիճաններ (դատարկ՝ ըստ բարձրության)")) },
+                        singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
                     Text(stringResource(R.string.stair_hint, Stairs.shape(plan, stair).flights.sumOf { it.steps }), Modifier.padding(top = 8.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -4240,6 +4248,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     setStair(stair.copy(
                         width = mm(w)?.coerceAtLeast(400) ?: stair.width, length = mm(l)?.coerceAtLeast(800) ?: stair.length,
                         length2 = mm(l2)?.coerceAtLeast(400) ?: stair.length2, rise = mm(h)?.takeIf { it > 0 }, fromGround = fromGround,
+                        bottom = mm(bottom.replace('−', '-').trim()) ?: stair.bottom, steps = steps.toIntOrNull()?.takeIf { it in 1..60 },
                     ))
                 }) { Text(stringResource(R.string.ok)) }
             },

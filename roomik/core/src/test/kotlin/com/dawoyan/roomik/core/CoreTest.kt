@@ -97,6 +97,17 @@ class CoreTest {
         assertTrue((d.indices step Mesh.STRIDE).any { d[it + 6] > 3.5f })
     }
 
+    @Test fun stairsStartWhereSetWithTheirSteps() {
+        val st = Stair(1, x = 0, y = 0, length = 2000, rise = 600, bottom = -600, steps = 4)
+        val p = empty.copy(stairs = listOf(st))
+        val f = Stairs.shape(p, st).flights.single()
+        assertEquals(-600.0, f.h0, 1e-9); assertEquals(0.0, f.h1, 1e-9); assertEquals(4, f.steps)
+        assertEquals(p, PlanJson.decode(PlanJson.encode(p)))
+        // a U stair shares its steps between both flights
+        val u = st.copy(kind = StairKind.U, steps = 10, rise = 3000, bottom = 0)
+        assertEquals(10, Stairs.shape(empty, u).flights.sumOf { it.steps })
+    }
+
     @Test fun markedThingsAreLiftedForTheBlink() {
         val p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
         fun lifted(m: Mark?) = Mesh.build(p, marks = listOfNotNull(m)).data.let { d -> (d.indices step Mesh.STRIDE).count { d[it + 6] > 1.5f } }

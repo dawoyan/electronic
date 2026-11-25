@@ -133,6 +133,10 @@ data class Stair(
      * forgotten when they are moved, turned or resized, so the walls come back whole.
      */
     val cropped: List<Int> = emptyList(),
+    /** Where the bottom step stands, mm from this floor's floor: below 0 in a lowered area (−600 joins it to the floor above it). */
+    val bottom: Int = 0,
+    /** How many steps in all; null: as many as the rise needs at about 17.5 cm each. */
+    val steps: Int? = null,
 )
 
 /** House systems drawn as lines: network cable, cold and hot water, sewer, heating pipes. */

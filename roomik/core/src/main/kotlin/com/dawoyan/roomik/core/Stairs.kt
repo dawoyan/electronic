@@ -24,7 +24,7 @@ object Stairs {
     fun rise(plan: Plan, s: Stair): Int = if (s.fromGround) plan.groundLevel.coerceAtLeast(STEP.toInt()) else s.rise ?: (plan.wallHeight + SLAB)
 
     /** Where the stairs start, mm from this floor's floor: the ground for stairs from outside. */
-    fun base(plan: Plan, s: Stair): Double = if (s.fromGround) -rise(plan, s).toDouble() else 0.0
+    fun base(plan: Plan, s: Stair): Double = if (s.fromGround) -rise(plan, s).toDouble() else s.bottom.toDouble()
 
     /** A rectangle like an item's: from [start] (middle of its first edge) [len] mm along [dir], [w] mm wide. */
     private fun rect(start: P, dir: P, w: Double, len: Double): List<P> {
@@ -33,8 +33,9 @@ object Stairs {
         return listOf(start - u * (w / 2), start + u * (w / 2), e + u * (w / 2), e - u * (w / 2))
     }
 
-    private fun flight(start: P, dir: P, w: Double, len: Double, h0: Double, h1: Double) =
-        Flight(rect(start, dir, w, len), h0, h1, maxOf(1, ((h1 - h0) / STEP).roundToInt()))
+    /** Steps of a flight from [h0] to [h1]: its share of [total] steps when the count is set, else one per [STEP]. */
+    private fun flight(start: P, dir: P, w: Double, len: Double, h0: Double, h1: Double, total: Int? = null, h: Double = 0.0) =
+        Flight(rect(start, dir, w, len), h0, h1, maxOf(1, if (total != null && h > 0) (total * (h1 - h0) / h).roundToInt() else ((h1 - h0) / STEP).roundToInt()))
 
     fun shape(plan: Plan, s: Stair): StairShape {
         val up = upShape(plan, s)
@@ -78,12 +79,13 @@ object Stairs {
         val w = s.width.toDouble().coerceAtLeast(300.0)
         val l = s.length.toDouble().coerceAtLeast(w + 300)
         val h = rise(plan, s).toDouble()
+        val n = s.steps?.coerceIn(1, 60)
         return when (s.kind) {
-            StairKind.STRAIGHT -> StairShape(listOf(flight(a, d, w, l, 0.0, h)), emptyList())
+            StairKind.STRAIGHT -> StairShape(listOf(flight(a, d, w, l, 0.0, h, n, h)), emptyList())
             StairKind.LANDING -> {
                 val f = (l - w) / 2
                 StairShape(
-                    listOf(flight(a, d, w, f, 0.0, h / 2), flight(a + d * (f + w), d, w, f, h / 2, h)),
+                    listOf(flight(a, d, w, f, 0.0, h / 2, n, h), flight(a + d * (f + w), d, w, f, h / 2, h, n, h)),
                     listOf(Landing(rect(a + d * f, d, w, w), h / 2)),
                 )
             }
@@ -92,7 +94,7 @@ object Stairs {
                 val f = l - w
                 val corner = a + d * (l - w / 2)
                 StairShape(
-                    listOf(flight(a, d, w, f, 0.0, h / 2), flight(corner + side * (w / 2), side, w, s.length2.toDouble().coerceAtLeast(300.0), h / 2, h)),
+                    listOf(flight(a, d, w, f, 0.0, h / 2, n, h), flight(corner + side * (w / 2), side, w, s.length2.toDouble().coerceAtLeast(300.0), h / 2, h, n, h)),
                     listOf(Landing(rect(a + d * f, d, w, w), h / 2)),
                 )
             }
@@ -101,7 +103,7 @@ object Stairs {
                 val side = if (s.kind == StairKind.U) d.left() else d.left() * -1.0
                 val f = l - w
                 StairShape(
-                    listOf(flight(a, d, w, f, 0.0, h / 2), flight(a + side * w + d * f, d * -1.0, w, f, h / 2, h)),
+                    listOf(flight(a, d, w, f, 0.0, h / 2, n, h), flight(a + side * w + d * f, d * -1.0, w, f, h / 2, h, n, h)),
                     listOf(Landing(rect(a + d * f + side * (w / 2), d, 2 * w, w), h / 2)),
                 )
             }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.dawoyan.roomik"
         minSdk = 26
         targetSdk = 35
-        versionCode = 161
-        versionName = "0.63.0"
+        versionCode = 162
+        versionName = "0.63.1"
     }
 
     buildTypes {

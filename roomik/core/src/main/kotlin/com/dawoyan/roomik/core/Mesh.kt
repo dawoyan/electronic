@@ -451,6 +451,8 @@ hl = false
                 if (below) { base = root.elevation(fi - 1) / 1000f; baseDm = Math.round(base * 10) }
                 val shp = Stairs.shape(sp, st)
                 val low = (Stairs.base(sp, st) / 1000).toFloat()
+                // short stairs (a few steps outside, into a lowered area) are solid down to where they start
+                val solid = Stairs.rise(sp, st) <= 1200
                 for (f in shp.flights) {
                     val c = f.corners
                     room = roomAt((c[0] + c[2]) * 0.5)
@@ -458,7 +460,7 @@ hl = false
                         val f0 = k.toDouble() / f.steps; val f1 = (k + 1).toDouble() / f.steps
                         val top = ((f.h0 + (f.h1 - f.h0) * f1) / 1000).toFloat()
                         val q = listOf(c[0] + (c[3] - c[0]) * f0, c[1] + (c[2] - c[1]) * f0, c[1] + (c[2] - c[1]) * f1, c[0] + (c[3] - c[0]) * f1)
-                        box(q, (top - 0.22f).coerceAtLeast(low), top, if (k % 2 == 0) 0xB08D6A else 0xA27F5D)
+                        box(q, if (solid) low else (top - 0.22f).coerceAtLeast(low), top, if (k % 2 == 0) 0xB08D6A else 0xA27F5D)
                     }
                 }
                 for (l in shp.landings) {
