@@ -164,11 +164,24 @@ fun View3DScreen(vm: AppViewModel) {
     LaunchedEffect(view, mark, inAir) { if (mark != null || inAir) while (true) { kotlinx.coroutines.delay(60); view.requestRender() } }
     // people and pets walking round: on the floor shown, and in the yard when that floor is on the ground
     LaunchedEffect(renderer) {
-        renderer.walkGround = if (floorNo == root.groundFloor) root.groundMm / 1000f else null
+        // the whole house or the yard shown: they live on the ground floor, in it and round it
+        val walkFloor = if (shown == null || floorNo !in root.floorRange) root.groundFloor else floorNo
+        renderer.walkPlan = root.floor(walkFloor); renderer.walkBase = root.elevation(walkFloor) / 1000f
+        renderer.walkOpen = { r -> Rooms.open(root, walkFloor, r) }
+        // the yard reaches as far as its fences, paths, lawns and things
+        if (walkFloor == root.groundFloor) {
+            val pts = root.levels.flatMap { j -> val f = root.floor(j)
+                f.nodes.map { P(it.x.toDouble(), it.y.toDouble()) } + f.fences.flatMap { it.points.map { p -> P(p.x.toDouble(), p.y.toDouble()) } } +
+                    f.roads.flatMap { it.points.map { p -> P(p.x.toDouble(), p.y.toDouble()) } } + f.models.flatMap { com.dawoyan.roomik.core.Models.corners(it) } +
+                    f.items.flatMap { Interior.corners(it) } }
+            if (pts.isNotEmpty()) renderer.walkBounds = floatArrayOf((pts.minOf { it.x } / 1000).toFloat(), (pts.minOf { it.y } / 1000).toFloat(),
+                (pts.maxOf { it.x } / 1000).toFloat(), (pts.maxOf { it.y } / 1000).toFloat())
+        }
+        renderer.walkGround = if (walkFloor == root.groundFloor) root.groundMm / 1000f else null
         renderer.walkLevels = root.levels.flatMap { j -> root.floor(j).roads.filter { it.closed && it.level != 0 && it.points.size >= 3 }
             .map { r -> r.points.map { P(it.x.toDouble(), it.y.toDouble()) } to r.level / 1000f } }
         // the yard's things (cars, swings, trees…) and fences are in the way outside
-        if (floorNo == root.groundFloor) root.site?.let { site ->
+        if (walkFloor == root.groundFloor) root.site?.let { site ->
             renderer.walkYard = site.models + root.floor(root.groundFloor).models
             renderer.walkObstacles = site.models.map { com.dawoyan.roomik.core.Models.corners(it) } + site.items.map { Interior.corners(it) }
         }
@@ -406,6 +419,12 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
     @Volatile var walkObstacles: List<List<P>> = emptyList()
     @Volatile var walkBarriers: List<Pair<P, P>> = emptyList()
     @Volatile var walkYard: List<com.dawoyan.roomik.core.Model3D> = emptyList()
+    /** The floor they walk on and its height (metres); null: the one shown. */
+    @Volatile var walkPlan: Plan? = null
+    @Volatile var walkBase = 0f
+    /** Where they may go (metres): the house and its yard (fences, paths, lawns, yard things); null: round the house. */
+    @Volatile var walkBounds: FloatArray? = null
+    @Volatile var walkOpen: (com.dawoyan.roomik.core.Room) -> Boolean = { false }
     /** Set when where they may walk changed: the crowd is made again. */
     @Volatile var walkChanged = false
     private var crowd: Crowd? = null
@@ -415,7 +434,8 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
     private fun drawCrowd() {
         if (people + cats + dogs == 0) { crowd = null; return }
         if (walkChanged) { walkChanged = false; crowd = null }
-        val c = crowd ?: Crowd(plan, base, walkGround, mesh.minX, mesh.minZ, mesh.maxX, mesh.maxZ, levels = walkLevels, obstacles = walkObstacles, barriers = walkBarriers, yard = walkYard).also { crowd = it; lastFrame = 0L }
+        val bb = walkBounds ?: floatArrayOf(mesh.minX, mesh.minZ, mesh.maxX, mesh.maxZ)
+        val c = crowd ?: Crowd(walkPlan ?: plan, if (walkPlan != null) walkBase else base, walkGround, bb[0], bb[1], bb[2], bb[3], levels = walkLevels, obstacles = walkObstacles, barriers = walkBarriers, yard = walkYard, open = walkOpen).also { crowd = it; lastFrame = 0L }
         c.set(people, cats, dogs)
         val now = android.os.SystemClock.uptimeMillis()
         c.step(if (lastFrame == 0L) 0.0 else ((now - lastFrame) / 1000.0).coerceAtMost(0.1))

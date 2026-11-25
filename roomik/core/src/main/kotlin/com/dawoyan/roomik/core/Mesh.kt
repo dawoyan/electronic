@@ -703,6 +703,8 @@ hl = false
                 if (plan.roofs.any { it.attic && Roofs.covers(it, r.anchor) }) return@forEachIndexed
                 // nor a room the roof comes down into, lower than its ceiling
                 if (cap(r.anchor) < h) return@forEachIndexed
+                // nor one open to the sky: a yard or a balcony, or a walled yard with grass or paving laid in it
+                if (Rooms.open(root, fi, r)) return@forEachIndexed
                 for ((a, b, cc) in Stairs.fillAround(r.polygon, wells)) { v(a, h - 0.001f, 0f, -1f, 0f, 0xFAF8F4); v(b, h - 0.001f, 0f, -1f, 0f, 0xFAF8F4); v(cc, h - 0.001f, 0f, -1f, 0f, 0xFAF8F4) }
             }
             target = out

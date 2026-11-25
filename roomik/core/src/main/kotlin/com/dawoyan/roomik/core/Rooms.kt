@@ -22,6 +22,18 @@ class Room(
 }
 
 object Rooms {
+    /**
+     * A room open to the sky (no ceiling): a yard or a balcony, or, on the ground floor, a walled yard with grass,
+     * paving or another yard area laid in it.
+     */
+    fun open(root: Plan, level: Int, r: Room): Boolean {
+        val t = r.info?.type
+        if (t == com.dawoyan.elektronik.core.RoomType.YARD || t == com.dawoyan.elektronik.core.RoomType.BALCONY) return true
+        if (level != root.groundFloor) return false
+        return root.levels.any { j -> root.floor(j).roads.any { rd -> rd.closed && rd.points.size >= 3 &&
+            Geo.inside(r.anchor, rd.points.map { P(it.x.toDouble(), it.y.toDouble()) }) } }
+    }
+
     private fun key(a: Int, b: Int): Long = a.toLong() shl 32 or (b.toLong() and 0xffffffffL)
 
     fun detect(plan: Plan): List<Room> {

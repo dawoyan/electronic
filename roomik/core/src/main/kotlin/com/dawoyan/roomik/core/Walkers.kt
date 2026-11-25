@@ -55,9 +55,11 @@ class Crowd(private val plan: Plan, private val floorY: Float, private val groun
     /** Lines nobody crosses (mm): fences. */
     private val barriers: List<Pair<P, P>> = emptyList(),
     /** The yard's constructions and plants (swing, barbecue, canopy, tree…): places to go to outside. */
-    private val yard: List<Model3D> = emptyList()) {
+    private val yard: List<Model3D> = emptyList(),
+    /** Rooms open to the sky (a walled yard): outdoors for those walking there, on the ground. */
+    open: (Room) -> Boolean = { false }) {
     private val rnd = Random(seed)
-    private val rooms = Rooms.detect(plan)
+    private val rooms = Rooms.detect(plan).filterNot(open)
     private val x0 = minX - 2.0; private val x1 = maxX + 2.0
     private val z0 = minZ - 2.0; private val z1 = maxZ + 2.0
     /** In and out are the same level: people may walk out of the house and back. */
@@ -66,6 +68,7 @@ class Crowd(private val plan: Plan, private val floorY: Float, private val groun
         plan.items.filter { it.z == 0 }.map { Interior.corners(it) } + plan.pillars.map { Pillars.corners(it) } +
         plan.models.map { Models.corners(it) } + obstacles
     val walkers = ArrayList<Walker>()
+    private var born = 0
 
     /** Both sides of every door and passage (metres): the turns a way from room to room goes through. */
     private val doors: List<Pair<P, P>> = Interior.openings(plan).values.flatten().filter { it.opening.kind != OpeningKind.WINDOW }.mapNotNull { c ->
@@ -235,7 +238,8 @@ class Crowd(private val plan: Plan, private val floorY: Float, private val groun
         fun want(k: WalkerKind, n: Int) {
             val have = walkers.filter { it.kind == k }
             if (have.size > n) for (w in have.drop(n)) { w.spot?.taken = null; walkers.remove(w) }
-            repeat(n - have.size) { i -> (spot(groundY == null || (walkers.size + i) % 2 == 0, strict = true) ?: spot(null))?.let { p ->
+            // every other one starts outside (when there is a yard)
+            repeat(n - have.size) { (spot(groundY == null || born++ % 2 == 0, strict = true) ?: spot(null))?.let { p ->
                 walkers += Walker(k, p.x, p.y, rnd.nextInt(1000)).also { it.wait = rnd.nextDouble() * 2 } } }
         }
         val children = people / 3
