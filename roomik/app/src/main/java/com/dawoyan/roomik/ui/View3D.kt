@@ -169,6 +169,7 @@ fun View3DScreen(vm: AppViewModel) {
             .map { r -> r.points.map { P(it.x.toDouble(), it.y.toDouble()) } to r.level / 1000f } }
         // the yard's things (cars, swings, trees…) and fences are in the way outside
         if (floorNo == root.groundFloor) root.site?.let { site ->
+            renderer.walkYard = site.models + root.floor(root.groundFloor).models
             renderer.walkObstacles = site.models.map { com.dawoyan.roomik.core.Models.corners(it) } + site.items.map { Interior.corners(it) }
         }
         renderer.walkBarriers = root.levels.flatMap { j -> root.floor(j).fences.flatMap { f ->
@@ -404,6 +405,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
     @Volatile var walkLevels: List<Pair<List<P>, Float>> = emptyList()
     @Volatile var walkObstacles: List<List<P>> = emptyList()
     @Volatile var walkBarriers: List<Pair<P, P>> = emptyList()
+    @Volatile var walkYard: List<com.dawoyan.roomik.core.Model3D> = emptyList()
     /** Set when where they may walk changed: the crowd is made again. */
     @Volatile var walkChanged = false
     private var crowd: Crowd? = null
@@ -413,7 +415,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
     private fun drawCrowd() {
         if (people + cats + dogs == 0) { crowd = null; return }
         if (walkChanged) { walkChanged = false; crowd = null }
-        val c = crowd ?: Crowd(plan, base, walkGround, mesh.minX, mesh.minZ, mesh.maxX, mesh.maxZ, levels = walkLevels, obstacles = walkObstacles, barriers = walkBarriers).also { crowd = it; lastFrame = 0L }
+        val c = crowd ?: Crowd(plan, base, walkGround, mesh.minX, mesh.minZ, mesh.maxX, mesh.maxZ, levels = walkLevels, obstacles = walkObstacles, barriers = walkBarriers, yard = walkYard).also { crowd = it; lastFrame = 0L }
         c.set(people, cats, dogs)
         val now = android.os.SystemClock.uptimeMillis()
         c.step(if (lastFrame == 0L) 0.0 else ((now - lastFrame) / 1000.0).coerceAtMost(0.1))

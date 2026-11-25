@@ -117,14 +117,33 @@ class CoreTest {
         assertEquals(7, crowd.walkers.size)
         assertEquals(1, crowd.walkers.count { it.kind == WalkerKind.CHILD })
         val side = crowd.walkers.map { it.x < 4.0 }
-        repeat(2000) { crowd.step(0.05) }
-        for ((w, left) in crowd.walkers.zip(side)) {
-            assertEquals(left, w.x < 4.0)
-            assertTrue(w.x in 0.0..8.0 && w.z in 0.0..3.0)
+        repeat(2000) {
+            crowd.step(0.05)
+            for ((w, left) in crowd.walkers.zip(side)) { assertEquals(left, w.x < 4.0); assertTrue(w.x in 0.0..8.0 && w.z in 0.0..3.0) }
         }
         assertEquals(0, crowd.vertices().size % Mesh.STRIDE)
         crowd.set(1, 0, 0)
         assertEquals(1, crowd.walkers.size)
+    }
+
+    @Test fun peopleUseWhatThePlanHas() {
+        // a room with a table and four chairs, a sofa and a stove; a second room through a door with a bed
+        var p = PlanOps.addRect(empty, 0, 0, 6000, 5000, 200)
+        p = PlanOps.addRect(p, 6000, 0, 10000, 5000, 200)
+        val inner = p.walls.first { w -> listOf(w.a, w.b).all { p.node(it)!!.x == 6000 } }
+        p = PlanOps.addOpening(p, OpeningKind.DOOR, P(6000.0, 2500.0), 500.0)!!
+        for ((x, y) in listOf(2000 to 1300, 2000 to 2700, 1300 to 2000, 2700 to 2000)) p = PlanOps.addItem(p, "chair", x, y)
+        p = PlanOps.addItem(p, "table", 2000, 2000)
+        p = PlanOps.addItem(p, "sofa", 4500, 4300)
+        p = PlanOps.addItem(p, "bed", 8000, 2500)
+        val crowd = Crowd(p, 0f, null, 0f, 0f, 10f, 5f)
+        assertTrue(crowd.spots.count { it.pose == Pose.SIT && it.hands > 0 } >= 3)
+        assertTrue(crowd.spots.any { it.pose == Pose.LIE })
+        crowd.set(6, 0, 0)
+        val seen = HashSet<Pose>()
+        repeat(6000) { crowd.step(0.05); crowd.walkers.forEach { seen += it.pose } }
+        assertTrue(Pose.SIT in seen)
+        assertTrue(inner.id > 0)
     }
 
     @Test fun markedThingsAreLiftedForTheBlink() {
