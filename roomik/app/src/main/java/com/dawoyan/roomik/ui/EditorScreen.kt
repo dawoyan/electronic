@@ -99,6 +99,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -367,6 +368,8 @@ class EditorState {
     var outdoor by mutableStateOf<Boolean?>(null)
     /** A yard construction whose settings are being chosen before it is put down. */
     var yardSetup by mutableStateOf<YardKind?>(null)
+    /** The floor open before Backyard took the plan to the ground round the house; other menus go back to it. */
+    var floorBeforeYard: Int? = null
     /** A switch waiting for its two-way partner to be tapped. */
     var pairing by mutableStateOf<Int?>(null)
     /** First endpoint of a power/low-current cable crossing to another floor. */
@@ -428,6 +431,8 @@ fun EditorScreen(vm: AppViewModel) {
         if (plan.walls.isEmpty() && category == Tool.WALL) tool = Tool.WALL
         else { tool = Tool.SELECT; selectOnly = category }
     } }
+    // opened outside Backyard while left on the ground round the house: the house's floor instead
+    LaunchedEffect(vm.root?.id) { if (vm.floor == SITE && ed.category != Tool.YARD) vm.selectFloor(0) }
     // arrows to walls belong to the floor and menu they were asked on
     LaunchedEffect(vm.floor, ed.category) { ed.look = null }
     LaunchedEffect(ed.tool, ed.category, ed.pointKind, ed.itemKind) { vm.saveEditorContext((if (ed.tool == Tool.SELECT) ed.category else ed.tool).name, ed.pointKind?.name, ed.itemKind) }
@@ -600,11 +605,20 @@ fun EditorScreen(vm: AppViewModel) {
     fun openCategory(cat: Tool) {
         finishDrawing(vm, ed)
         ed.browse = false
+        val fromYard = ed.category == Tool.YARD
         ed.category = cat; ed.tool = Tool.SELECT; ed.selectOnly = cat; ed.moveMode = false; ed.idle = false
         ed.pointKind = null; ed.cableMode = false; ed.routeFrom = null; ed.routeVia = emptyList(); ed.linking = null
         ed.itemKind = null; ed.yardKind = null; ed.systemMode = ""; ed.roadArea = false; ed.area = false; vm.assetToPlace = null
         ed.sel = null; ed.lastTap = null
-        if (cat == Tool.YARD) { vm.selectFloor(SITE); ed.outdoor = true }
+        if (cat == Tool.YARD) {
+            if (vm.floor != SITE) ed.floorBeforeYard = vm.floor
+            vm.selectFloor(SITE); ed.outdoor = true
+        } else if (fromYard && vm.floor == SITE) {
+            // out of Backyard: back to the floor that was open (else the ground floor), with its walls and electrics
+            val f = ed.floorBeforeYard?.takeIf { f -> vm.root?.let { f in it.floorRange } == true } ?: 0
+            ed.floorBeforeYard = null
+            vm.selectFloor(f)
+        }
         if (cat == Tool.INTERIOR) ed.outdoor = null
     }
 
@@ -638,10 +652,22 @@ fun EditorScreen(vm: AppViewModel) {
             )
         },
         bottomBar = {
+            // a tap now adds something (a socket, a wall, a tree…): that menu's icon blinks slowly
+            val inserting = !ed.browse && ed.tool != Tool.SELECT && when (categoryOf(ed.tool)) {
+                Tool.WALL -> !ed.idle
+                Tool.ELECTRIC -> ed.pointKind != null || ed.cableMode
+                Tool.INTERIOR, Tool.YARD -> ed.itemKind != null || ed.yardKind != null || ed.roadArea || vm.assetToPlace != null
+                Tool.SYSTEMS -> ed.systemMode.isNotEmpty()
+                else -> false
+            }
+            val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "insert").animateFloat(
+                0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "insertPulse")
             NavigationBar {
-                @Composable fun tab(cat: Tool, icon: @Composable () -> Unit, label: String) =
-                    NavigationBarItem(categoryOf(if (ed.tool == Tool.SELECT) ed.category else ed.tool) == cat, { openCategory(cat) }, icon,
+                @Composable fun tab(cat: Tool, icon: @Composable () -> Unit, label: String) {
+                    val here = categoryOf(if (ed.tool == Tool.SELECT) ed.category else ed.tool) == cat
+                    NavigationBarItem(here, { openCategory(cat) }, { Box(Modifier.alpha(if (here && inserting) pulse else 1f)) { icon() } },
                         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                }
                 tab(Tool.WALL, { Icon(Icons.Default.CropSquare, null) }, stringResource(R.string.tool_build))
                 // a long press on Electrics: which electric things a tap may pick
                 tab(Tool.ELECTRIC, { Box(Modifier.combinedClickable(onClick = { openCategory(Tool.ELECTRIC) }, onLongClick = { ed.electricPickDialog = true })) { Icon(Icons.Default.ElectricalServices, null) } },
@@ -3151,7 +3177,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
       Column {
         // What the current tool places: always in view, also while something is selected.
         if (!ed.browse && (ed.tool in BUILD || ed.tool == Tool.ELECTRIC || ed.tool == Tool.INTERIOR || ed.tool == Tool.YARD || ed.tool == Tool.SYSTEMS || ed.tool == Tool.SELECT)) {
-            Row(Modifier.fillMaxWidth().hScroll().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 // ✋ Select: pick and move, drag handles, change; the rest of the row adds new things of this menu
                 val rowTool = if (ed.tool == Tool.SELECT) ed.category else ed.tool
                 FilterChip(ed.tool == Tool.SELECT && ed.moveMode, onClick = {
@@ -3162,6 +3188,8 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                     ed.itemKind = null; ed.yardKind = null; ed.systemMode = ""; ed.roadArea = false; vm.assetToPlace = null
                     if (!on) ed.area = false
                 }, label = { Text("✋ " + stringResource(R.string.tool_select)) })
+                // ✋ Select stays in place; the rest of the row scrolls beside it
+                Row(Modifier.weight(1f).hScroll().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (ed.tool == Tool.SELECT && ed.moveMode && ed.category == Tool.WALL) AreaChip(ed)
                 Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant).align(Alignment.CenterVertically))
                 when {
@@ -3246,6 +3274,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                             }
                         }
                     }
+                }
                 }
             }
         }
