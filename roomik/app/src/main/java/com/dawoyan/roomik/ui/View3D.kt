@@ -112,6 +112,15 @@ fun View3DScreen(vm: AppViewModel) {
     val hidden = vm.hidden + if (cutaway) setOf(com.dawoyan.roomik.core.Layer.ROOF) else emptySet()
     var ghost by remember { mutableStateOf(false) }
     val mark = allMarks.ifEmpty { null }
+    /** Where the blinking things on the floor shown are (metres), and whether the first is a room; null when none are here. */
+    fun focusOf(): Pair<P, Boolean>? {
+        val here = allMarks.filter { it.level == floorNo }
+        val m = here.firstOrNull() ?: return null
+        val fp = root.floor(floorNo)
+        val pts = markShapes(fp, com.dawoyan.roomik.core.Rooms.detect(fp), com.dawoyan.roomik.core.WallShapes.build(fp), m).flatten()
+        if (pts.isEmpty()) return null
+        return P(pts.sumOf { it.x } / pts.size / 1000, pts.sumOf { it.y } / pts.size / 1000) to (m.what == "room")
+    }
     fun meshFor(h: Set<com.dawoyan.roomik.core.Layer>) = shown?.let { Mesh.build(root, it, it, markClashes = true, hidden = h, marks = mark.orEmpty()) } ?: Mesh.build(root, root.floors.size, markClashes = true, hidden = h, marks = mark.orEmpty())
     val renderer = remember(root, shown) {
         val mesh = meshFor(hidden)
@@ -177,7 +186,7 @@ fun View3DScreen(vm: AppViewModel) {
                 actions = {
                     SingleChoiceSegmentedButtonRow(Modifier.padding(end = 8.dp)) {
                         SegmentedButton(!inside, { inside = false; renderer.inside = false; view.requestRender() }, SegmentedButtonDefaults.itemShape(0, 2)) { Text(stringResource(R.string.outside)) }
-                        SegmentedButton(inside, { inside = true; renderer.goInside(null); view.requestRender() }, SegmentedButtonDefaults.itemShape(1, 2)) { Text(stringResource(R.string.inside)) }
+                        SegmentedButton(inside, { inside = true; val f = focusOf(); renderer.goInside(null, f?.first, f?.second == true); view.requestRender() }, SegmentedButtonDefaults.itemShape(1, 2)) { Text(stringResource(R.string.inside)) }
                     }
                     FilledTonalButton(onClick = { vm.back() }, modifier = Modifier.padding(end = 8.dp)) { Text(stringResource(R.string.view_2d)) } },
             )
@@ -377,8 +386,30 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
 
     private fun mm(x: Float, z: Float) = P(x * 1000.0, z * 1000.0)
 
-    /** Goes inside at [at] (a floor point, metres), or the biggest room's middle. False when [at] is in no room. */
-    fun goInside(at: P?): Boolean {
+    /**
+     * Goes inside at [at] (a floor point, metres), or the biggest room's middle. False when [at] is in no room.
+     * With [focus] (metres: a thing blinking on this floor) and no [at], it stands in the clearest spot of the room
+     * the thing is in and looks at it; a blinking room ([focusIsRoom]) is looked round from its clearest spot.
+     */
+    fun goInside(at: P?, focus: P? = null, focusIsRoom: Boolean = false): Boolean {
+        if (at == null && focus != null) {
+            val f = mm(focus.x.toFloat(), focus.y.toFloat())
+            val room = rooms.firstOrNull { Geo.inside(f, it.polygon) } ?: rooms.minByOrNull { (it.anchor - f).len }
+            if (room != null) {
+                // a blinking room is looked across from its far corner, to its middle
+                val target = if (focusIsRoom) roomy(room) else focus
+                val eye = farCorner(room, target) ?: roomy(room)
+                eyeX = eye.x.toFloat(); eyeZ = eye.y.toFloat()
+                val d = target - eye
+                lookYaw = if (d.len < 0.5) (0 until 16).map { it * 22.5f }.maxBy { freeView(eye, it) }
+                    else Math.toDegrees(kotlin.math.atan2(-d.x, -d.y)).toFloat()
+                // looking a little down, so the floor shows too
+                lookPitch = -18f
+                fov = maxOf(fov, 80f)
+                placed = true; inside = true
+                return true
+            }
+        }
         val target = when {
             // in a room, or anywhere near the walls: an open garage or a yard has no closed room
             at != null -> at.takeIf { p -> rooms.any { Geo.inside(mm(p.x.toFloat(), p.y.toFloat()), it.polygon) } ||
@@ -398,6 +429,9 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
 
     /** The point of [room] farthest from any wall, in metres. */
     private fun roomy(room: com.dawoyan.roomik.core.Room): P {
+        // not on the stairs or in the furniture: a margin of 400 mm round them
+        val blocked = (plan.stairs.flatMap { com.dawoyan.roomik.core.Stairs.shape(plan, it).pieces } +
+            plan.items.map { com.dawoyan.roomik.core.Interior.corners(it) }).map { grow(it, 400.0) }
         val xs = room.polygon.map { it.x }; val ys = room.polygon.map { it.y }
         var best = room.anchor; var bestD = -1.0
         var x = xs.min()
@@ -405,7 +439,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             var y = ys.min()
             while (y <= ys.max()) {
                 val q = P(x, y)
-                if (Geo.inside(q, room.polygon)) {
+                if (Geo.inside(q, room.polygon) && blocked.none { Geo.inside(q, it) }) {
                     // every wall counts, also partitions standing inside the room
                     val d = plan.walls.minOf { w ->
                         val wa = plan.pos(w.a); val wb = plan.pos(w.b)
@@ -418,6 +452,37 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             x += 100.0
         }
         return P(best.x / 1000, best.y / 1000)
+    }
+
+    /** A clear spot in [room] (40 cm off the walls, off the stairs and furniture) as far as can be from [from] (metres). */
+    private fun farCorner(room: com.dawoyan.roomik.core.Room, from: P): P? {
+        val blocked = (plan.stairs.flatMap { com.dawoyan.roomik.core.Stairs.shape(plan, it).pieces } +
+            plan.items.map { com.dawoyan.roomik.core.Interior.corners(it) }).map { grow(it, 300.0) }
+        val f = mm(from.x.toFloat(), from.y.toFloat())
+        val xs = room.polygon.map { it.x }; val ys = room.polygon.map { it.y }
+        var best: P? = null; var bestD = -1.0
+        var x = xs.min()
+        while (x <= xs.max()) {
+            var y = ys.min()
+            while (y <= ys.max()) {
+                val q = P(x, y)
+                if (Geo.inside(q, room.polygon) && blocked.none { Geo.inside(q, it) } && plan.walls.all { w ->
+                        val wa = plan.pos(w.a); val wb = plan.pos(w.b)
+                        wa == null || wb == null || Geo.distToSegment(q, wa, wb) - w.thickness / 2.0 >= 400 }) {
+                    val d = (q - f).len
+                    if (d > bestD) { bestD = d; best = q }
+                }
+                y += 100.0
+            }
+            x += 100.0
+        }
+        return best?.let { P(it.x / 1000, it.y / 1000) }
+    }
+
+    /** [poly] pushed out by [by] mm from its middle (a rough margin round stairs and furniture). */
+    private fun grow(poly: List<P>, by: Double): List<P> {
+        val c = P(poly.sumOf { it.x } / poly.size, poly.sumOf { it.y } / poly.size)
+        return poly.map { q -> val d = q - c; if (d.len < 1e-6) q else q + d.norm() * (by * 1.42) }
     }
 
     /** How far one sees from [from] (metres) looking along [yawDeg] before a wall, up to 15 m. */
@@ -766,12 +831,14 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uLight"), 1, false, light, 0)
         GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "uSun"), sd[0], sd[1], sd[2])
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uSunStrength"), 0.15f + 0.42f * kotlin.math.sqrt(day))
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAmbient"), if (inside) (if (lightsOn) 0.5f else 0.42f) else 0.6f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAmbient"), if (inside) (if (lightsOn) 0.7f else 0.62f) else 0.6f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uShadows"), if (shadows) 1f else 0f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uGlow"), if (inside) 1f else 0f)
         // the picked thing: a slow pulse, its colour going from yellow to red
         val tt = (android.os.SystemClock.uptimeMillis() % 1600L) / 1600f
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uBlink"), 0.5f + 0.5f * kotlin.math.sin(tt * 2f * Math.PI.toFloat()), if (tt < 0.5f) 0f else 1f)
+        // inside, the blinking room is all round the eye: a gentler pulse keeps it readable
+        val pulse = 0.5f + 0.5f * kotlin.math.sin(tt * 2f * Math.PI.toFloat())
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uBlink"), if (inside) pulse * 0.4f - 0.15f else pulse, if (tt < 0.5f) 0f else 1f)
         val ln = lens
         GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "uLens"), ln?.get(0) ?: 0f, ln?.get(1) ?: 0f, ln?.get(2) ?: 0f)
         cutUniforms(program, eye)

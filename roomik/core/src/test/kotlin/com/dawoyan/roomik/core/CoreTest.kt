@@ -848,11 +848,11 @@ class CoreTest {
         // only the first from the board, then each from the one before
         assertEquals(1, p.routes.count { it.from == 1 || it.to == 1 })
         for (i in 1..3) assertTrue(p.routes.any { setOf(it.from, it.to) == setOf(9 + i, 10 + i) })
-        // two switches there: the second goes on from the first
+        // two switches there: each is fed from the board (switches are never wired one from another)
         p = p.copy(points = p.points + ElPoint(20, PointKind.SWITCH, 7000, 100, nx = 0.0, ny = 1.0) + ElPoint(21, PointKind.SWITCH, 2000, 100, nx = 0.0, ny = 1.0))
         p = Autoroute.join(p, listOf(20, 21), RouteLevel.FLOOR).first
-        assertTrue(p.routes.any { setOf(it.from, it.to) == setOf(20, 21) })
-        assertEquals(1, p.routes.count { (it.from == 1 || it.to == 1) && (20 in setOf(it.from, it.to) || 21 in setOf(it.from, it.to)) })
+        assertTrue(p.routes.none { setOf(it.from, it.to) == setOf(20, 21) })
+        assertEquals(2, p.routes.count { (it.from == 1 || it.to == 1) && (20 in setOf(it.from, it.to) || 21 in setOf(it.from, it.to)) })
         // a socket marked "own line": straight from the board
         p = p.copy(points = p.points + ElPoint(30, PointKind.SOCKET, 4000, 100, nx = 0.0, ny = 1.0, ownLine = true))
         p = Autoroute.join(p, listOf(30), RouteLevel.FLOOR).first

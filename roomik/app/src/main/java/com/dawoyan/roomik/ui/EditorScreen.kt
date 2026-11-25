@@ -5220,7 +5220,7 @@ fun markOf(sel: Sel?, floor: Int): com.dawoyan.roomik.core.Mark? = when (sel) {
 }
 
 /** The outlines (plan mm) of a thing blinking on this level's [plan]; a device is a single point. */
-private fun markShapes(plan: Plan, rooms: List<Room>, shapes: List<com.dawoyan.roomik.core.WallShape>, m: com.dawoyan.roomik.core.Mark): List<List<P>> {
+internal fun markShapes(plan: Plan, rooms: List<Room>, shapes: List<com.dawoyan.roomik.core.WallShape>, m: com.dawoyan.roomik.core.Mark): List<List<P>> {
     fun band(a: P, b: P, half: Double): List<P> { val n = (b - a).norm().left() * half; return listOf(a + n, b + n, b - n, a - n) }
     fun rect(x1: Int, y1: Int, x2: Int, y2: Int) = listOf(P(x1.toDouble(), y1.toDouble()), P(x2.toDouble(), y1.toDouble()), P(x2.toDouble(), y2.toDouble()), P(x1.toDouble(), y2.toDouble()))
     fun nodes(ns: List<com.dawoyan.roomik.core.Node>) = ns.map { P(it.x.toDouble(), it.y.toDouble()) }
