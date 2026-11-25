@@ -76,6 +76,14 @@ class CoreTest {
         assertEquals(p, PlanJson.decode(PlanJson.encode(p)))
     }
 
+    @Test fun markedThingsAreLiftedForTheBlink() {
+        val p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
+        fun lifted(m: Mark?) = Mesh.build(p, mark = m).data.let { d -> (d.indices step Mesh.STRIDE).count { d[it + 6] > 1.5f } }
+        assertEquals(0, lifted(null))
+        assertTrue(lifted(Mark(0, "room", at = P(2000.0, 1500.0))) > 0)
+        assertTrue(lifted(Mark(0, "wall", p.walls[0].id)) > 0)
+    }
+
     @Test fun doorCutsWallAndLetsYouThrough() {
         var p = PlanOps.addRect(empty, 0, 0, 4000, 3000, 200)
         val solid = Mesh.build(p).vertexCount

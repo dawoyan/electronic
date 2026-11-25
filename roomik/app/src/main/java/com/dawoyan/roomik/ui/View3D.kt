@@ -101,14 +101,17 @@ fun View3DScreen(vm: AppViewModel) {
     val context = LocalContext.current
     // What is shown: the whole house (null), or one floor on its own. Walking inside is on that floor, or on the one
     // being edited when the whole house is shown.
-    var shown by remember { mutableStateOf<Int?>(if (root.floors.isEmpty() && root.basements.isEmpty()) vm.floor else null) }
+    // a thing picked on the plan: its floor is shown, so no roof or floor above hides it
+    var shown by remember { mutableStateOf<Int?>(vm.mark3d?.level?.takeIf { it in root.floorRange && (root.floors.isNotEmpty() || root.basements.isNotEmpty()) }
+        ?: if (root.floors.isEmpty() && root.basements.isEmpty()) vm.floor else null) }
     val floorNo = shown ?: vm.floor
     val plan = root.floor(floorNo)
     // with a roof the house is first seen whole; low walls take the roof off to look in
     var cutaway by remember { mutableStateOf(root.allFloors.none { it.roofs.isNotEmpty() }) }
     val hidden = vm.hidden + if (cutaway) setOf(com.dawoyan.roomik.core.Layer.ROOF) else emptySet()
     var ghost by remember { mutableStateOf(false) }
-    fun meshFor(h: Set<com.dawoyan.roomik.core.Layer>) = shown?.let { Mesh.build(root, it, it, markClashes = true, hidden = h) } ?: Mesh.build(root, root.floors.size, markClashes = true, hidden = h)
+    val mark = vm.mark3d
+    fun meshFor(h: Set<com.dawoyan.roomik.core.Layer>) = shown?.let { Mesh.build(root, it, it, markClashes = true, hidden = h, mark = mark) } ?: Mesh.build(root, root.floors.size, markClashes = true, hidden = h, mark = mark)
     val renderer = remember(root, shown) {
         val mesh = meshFor(hidden)
         // "Low walls" cuts the top storey shown, not the one being edited
@@ -140,6 +143,8 @@ fun View3DScreen(vm: AppViewModel) {
     // This GL view normally renders on demand. Request the intervening frames so a switch change visibly fades.
     LaunchedEffect(fadeToken) { if (fadeToken > 0) repeat(36) { withFrameNanos { }; view.requestRender() } }
     LaunchedEffect(view, photosReady) { view.requestRender() }
+    // the thing picked on the plan blinks yellow and red: frames keep coming while it does
+    LaunchedEffect(view, mark) { if (mark != null) while (true) { kotlinx.coroutines.delay(60); view.requestRender() } }
     if (photosOpen) SidePhotosDialog(root.id, onChanged = { photoTick++ }) { photosOpen = false }
     // layers turned on or off: the same view gets the new mesh, so the camera stays
     LaunchedEffect(renderer, ghost) { renderer.ghost = ghost; view.requestRender() }
@@ -763,6 +768,9 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAmbient"), if (inside) (if (lightsOn) 0.5f else 0.42f) else 0.6f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uShadows"), if (shadows) 1f else 0f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uGlow"), if (inside) 1f else 0f)
+        // the picked thing: a slow pulse, its colour going from yellow to red
+        val tt = (android.os.SystemClock.uptimeMillis() % 1600L) / 1600f
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uBlink"), 0.5f + 0.5f * kotlin.math.sin(tt * 2f * Math.PI.toFloat()), if (tt < 0.5f) 0f else 1f)
         val ln = lens
         GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "uLens"), ln?.get(0) ?: 0f, ln?.get(1) ?: 0f, ln?.get(2) ?: 0f)
         cutUniforms(program, eye)
@@ -862,7 +870,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             precision mediump float;
             #endif
             uniform vec3 uSun; uniform float uSunStrength; uniform float uAmbient; uniform float uShadows; uniform float uGlow;
-            uniform vec3 uLens; uniform float uGhost;
+            uniform vec3 uLens; uniform float uGhost; uniform vec2 uBlink;
             uniform sampler2D uShadowMap;
             uniform vec4 uLamps[12]; uniform float uLampLevels[12]; uniform float uLampIds[12]; uniform int uLampCount;
             varying vec3 vColor; varying vec3 vNormal; varying vec3 vPos; varying vec4 vShadow; varying float vRoom; varying float vKind; varying float vTag;
@@ -886,6 +894,9 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                 if (uGhost > 1.5 && !outer) discard;
                 // the X-ray lens: walls (1), roofs and ceilings (3) are not drawn inside it
                 if (uLens.z > 0.0 && (abs(vKind - 1.0) < 0.5 || abs(vKind - 3.0) < 0.5 || abs(vKind - 4.0) < 0.5) && distance(gl_FragCoord.xy, uLens.xy) < uLens.z) discard;
+                // the thing picked on the plan: its red channel came lifted by 2
+                bool hl = vColor.r > 1.5;
+                vec3 base = hl ? vColor - vec3(2.0, 0.0, 0.0) : vColor;
                 vec3 n = normalize(vNormal);
                 float sun = max(dot(n, normalize(uSun)), 0.0) * uSunStrength * lit();
                 float sky = uAmbient * (0.8 + 0.2 * n.y);
@@ -902,9 +913,11 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                 if (abs(vKind - 2.0) < 0.5 && uGlow > 0.5) {
                     float glow = 0.0;
                     for (int i = 0; i < 12; i++) { if (i >= uLampCount) break; if (abs(vTag - uLampIds[i]) < 0.5) glow = uLampLevels[i]; }
-                    gl_FragColor = vec4(mix(vColor * light, vec3(1.0, 0.95, 0.8), glow), 1.0); return;
+                    gl_FragColor = vec4(mix(base * light, vec3(1.0, 0.95, 0.8), glow), 1.0); return;
                 }
-                gl_FragColor = vec4(min(vColor * light, vec3(1.0)), uGhost > 1.5 ? 0.1 : 1.0);
+                vec3 col = min(base * light, vec3(1.0));
+                if (hl) col = mix(col, mix(vec3(1.0, 0.85, 0.1), vec3(1.0, 0.15, 0.1), uBlink.y), 0.25 + 0.6 * uBlink.x);
+                gl_FragColor = vec4(col, uGhost > 1.5 ? 0.1 : 1.0);
             }"""
     }
 }

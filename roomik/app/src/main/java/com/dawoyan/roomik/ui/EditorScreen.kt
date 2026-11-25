@@ -677,7 +677,7 @@ fun EditorScreen(vm: AppViewModel) {
                             if (vm.floor != 0 && vm.floor != SITE) DropdownMenuItem(text = { Text(stringResource(R.string.delete_floor, floorName(vm.floor, vm.root))) }, onClick = { menu = false; ed.sel = null; vm.deleteFloor() })
                         }
                     }
-                    FilledTonalButton(onClick = { finishDrawing(vm, ed); vm.screen = Screen.VIEW3D }, modifier = Modifier.padding(end = 8.dp)) { Text(stringResource(R.string.view_3d)) }
+                    FilledTonalButton(onClick = { finishDrawing(vm, ed); vm.mark3d = markOf(ed.sel, vm.floor); vm.screen = Screen.VIEW3D }, modifier = Modifier.padding(end = 8.dp)) { Text(stringResource(R.string.view_3d)) }
                 },
             )
         },
@@ -1831,12 +1831,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
         }
         // areas lower or higher than the ground round them: shaded (darker down, lighter up), dashed edge, their level written
+        // levels of areas only in Backyard, where they are made: elsewhere nothing over the plan
         val siteLevels = vm.root?.takeIf { vm.floor == it.groundFloor }?.site?.roads.orEmpty().filter { it.closed && it.level != 0 }
-        for (rd in plan.roads.filter { it.closed && (it.level != 0 || it.surface == Surface.GROUND) && it.points.size >= 3 } + siteLevels) {
+        for (rd in if (ed.category != Tool.YARD) emptyList() else plan.roads.filter { it.closed && (it.level != 0 || it.surface == Surface.GROUND) && it.points.size >= 3 } + siteLevels) {
             val mine = rd !in siteLevels
             val pts = rd.points.map { ed.toScreen(P(it.x.toDouble(), it.y.toDouble())) }
             val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() }
-            drawPath(pth, if (rd.level < 0) Color(0x33000000) else if (rd.level > 0) Color(0x40FFFFFF) else Color(0x18000000))
+            // no shade over it: what lies there keeps its colours
             val picked = mine && sel is Sel.RoadSel && sel.id == rd.id
             drawPath(pth, if (picked) accent else Color(0xFF5A4632).copy(alpha = if (mine) 1f else 0.6f), style = Stroke((if (picked) 3 else 2).dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 7f))))
             val c = Offset(pts.map { it.x }.average().toFloat(), pts.map { it.y }.average().toFloat())
@@ -3661,7 +3662,7 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = { vm.insideAt = room.anchor; vm.screen = Screen.VIEW3D }) { Icon(Icons.Default.ViewInAr, stringResource(R.string.view_inside)) }
+                    IconButton(onClick = { vm.insideAt = room.anchor; vm.mark3d = markOf(ed.sel, vm.floor); vm.screen = Screen.VIEW3D }) { Icon(Icons.Default.ViewInAr, stringResource(R.string.view_inside)) }
                     IconButton(onClick = { editRoom = true }) { Icon(Icons.Default.Edit, stringResource(R.string.edit)) }
                 }
                 point != null -> {
@@ -5158,3 +5159,17 @@ fun categoryOf(t: Tool): Tool = when (t) {
 
 /** A level in cm with its sign: "−60", "+40", "0". */
 fun levelText(mm: Int): String = when { mm < 0 -> "−" + cm(-mm.toDouble()); mm > 0 -> "+" + cm(mm.toDouble()); else -> "0" }
+
+/** What is picked, as a [com.dawoyan.roomik.core.Mark] for the 3D view to blink; null for things it does not show alone. */
+fun markOf(sel: Sel?, floor: Int): com.dawoyan.roomik.core.Mark? = when (sel) {
+    is Sel.WallSel -> com.dawoyan.roomik.core.Mark(floor, "wall", sel.id)
+    is Sel.RoomSel -> com.dawoyan.roomik.core.Mark(floor, "room", at = sel.at)
+    is Sel.StairSel -> com.dawoyan.roomik.core.Mark(floor, "stair", sel.id)
+    is Sel.PillarSel -> com.dawoyan.roomik.core.Mark(floor, "pillar", sel.id)
+    is Sel.PlatformSel -> com.dawoyan.roomik.core.Mark(floor, "platform", sel.id)
+    is Sel.ItemSel -> com.dawoyan.roomik.core.Mark(floor, "item", sel.id)
+    is Sel.ModelSel -> com.dawoyan.roomik.core.Mark(floor, "model", sel.id)
+    is Sel.PointSel -> com.dawoyan.roomik.core.Mark(floor, "point", sel.id)
+    is Sel.RoadSel -> com.dawoyan.roomik.core.Mark(floor, "road", sel.id)
+    else -> null
+}

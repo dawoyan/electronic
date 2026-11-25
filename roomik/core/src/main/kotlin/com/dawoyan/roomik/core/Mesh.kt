@@ -48,7 +48,11 @@ class Mesh(
          * vertex data also carries the floor's base height: kind + 10 × base in decimetres.
          */
         /** Floors [from]..[upTo] of [root]; by default from the lowest basement. */
-        fun build(root: Plan, upTo: Int = 0, from: Int = Int.MIN_VALUE, markClashes: Boolean = false, hidden: Set<Layer> = emptySet()): Mesh {
+        fun build(root: Plan, upTo: Int = 0, from: Int = Int.MIN_VALUE, markClashes: Boolean = false, hidden: Set<Layer> = emptySet(),
+            /** The thing picked on the plan: drawn so the 3D view can make it blink. */
+            mark: Mark? = null): Mesh {
+            /** True while the vertices of the [mark]ed thing are made: their red channel is lifted by 2 for the shader. */
+            var hl = false
             val out = ArrayList<Float>(8192)
             val ceilings = ArrayList<Float>(1024)
             var target = out
@@ -60,7 +64,7 @@ class Mesh(
             fun v(p: P, y: Float, nx: Float, ny: Float, nz: Float, c: Int) {
                 target += (p.x / 1000).toFloat(); target += y + base; target += (p.y / 1000).toFloat()
                 target += nx; target += ny; target += nz
-                target += (c shr 16 and 255) / 255f; target += (c shr 8 and 255) / 255f; target += (c and 255) / 255f
+                target += (c shr 16 and 255) / 255f + (if (hl) 2f else 0f); target += (c shr 8 and 255) / 255f; target += (c and 255) / 255f
                 target += midX; target += midZ; target += kind + 10f * baseDm; target += room.toFloat()
             }
             // the fences and the ground round the house count too, when the ground is shown
@@ -112,6 +116,7 @@ class Mesh(
             if (ground > 0) {
                 var lift = 0.05f
                 for (j in root.levels) for (rd in root.floor(j).roads) {
+                    hl = mark?.isIt(j, "road", rd.id) == true
                     val pts = rd.points.map { P(it.x.toDouble(), it.y.toDouble()) }
                     val hw = rd.width / 2.0; val col = rd.surface.color
                     // a path lying in a dip goes down with it
@@ -169,6 +174,7 @@ class Mesh(
                     }
                     lift += 0.003f
                 }
+hl = false
             }
 
             // the ground round the house goes with the ground
@@ -237,6 +243,7 @@ class Mesh(
             kind = KIND_PLAIN
             rooms.forEachIndexed { index, r ->
                 room = roomNo(fi, index)
+                hl = mark?.let { it.level == fi && it.what == "room" && it.at != null && Geo.inside(it.at, r.polygon) } == true
                 // the stairwell from the floor below is left open
                 val fill = Stairs.fillAround(r.polygon, if (!onSite && fi > -root.basements.size) Stairs.wells(root.floor(fi - 1)) else emptyList())
                 if (!onSite && (fi != -root.basements.size || low > fi)) for ((a, b, cc) in fill) { v(cc, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(b, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(a, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4) }
@@ -250,6 +257,7 @@ class Mesh(
                 if (cutFloor != null) for (q in cutFloor) for (i in intArrayOf(0, 2, 1, 0, 3, 2)) v(q[i], 0f, 0f, 1f, 0f, c)
                 else for ((a, b, cc) in fill) { v(a, 0f, 0f, 1f, 0f, c); v(b, 0f, 0f, 1f, 0f, c); v(cc, 0f, 0f, 1f, 0f, c) }
             }
+            hl = false
 
             // A plinth under the ground floor's walls, down to the ground when the house stands above it.
             if (fi == root.groundFloor && root.groundLevel > 0) {
@@ -282,6 +290,7 @@ class Mesh(
             }
             val outerWalls = HashSet<Int>()
             for (s in WallShapes.build(plan)) {
+                hl = mark?.isIt(fi, "wall", s.wall.id) == true
                 val red = s.wall.id in clashing
                 // a full-height wall under another floor goes on up through the slab, so floors meet without a gap
                 val h = (plan.heightOf(s.wall) + if (fi < root.floors.size && s.wall.height == null) SLAB else 0) / 1000f
@@ -377,6 +386,7 @@ class Mesh(
                     }
                 }
             }
+            hl = false
 
             // Windows get a pane, doors a leaf standing open.
             for ((wid, list) in cuts) for (cut in list) {
@@ -418,6 +428,7 @@ class Mesh(
                 b.stairs.filter { !it.fromGround && Stairs.rise(b, it) > b.wallHeight }.map { it to b } } else emptyList()
             for ((st, sp) in plan.stairs.map { it to plan } + upFromBelow) {
                 val below = sp !== plan
+                hl = !below && mark?.isIt(fi, "stair", st.id) == true
                 if (below) { base = root.elevation(fi - 1) / 1000f; baseDm = Math.round(base * 10) }
                 val shp = Stairs.shape(sp, st)
                 val low = (Stairs.base(sp, st) / 1000).toFloat()
@@ -438,6 +449,7 @@ class Mesh(
                 }
                 if (below) { base = root.elevation(fi) / 1000f; baseDm = Math.round(base * 10) }
             }
+hl = false
 
             // Warm floor: a warm-coloured layer on the floor of the rooms that have it.
             if (Layer.WARM_FLOOR !in hidden) {
@@ -485,18 +497,22 @@ class Mesh(
             kind = KIND_PLAIN
             for (pf in plan.platforms) {
                 room = -1
+                hl = mark?.isIt(fi, "platform", pf.id) == true
                 val groundZ = (root.groundMm - root.elevation(fi)).toDouble()
                 for (part in Platforms.parts(plan, pf, groundZ)) box(part.corners, (part.z0 / 1000).toFloat(), (part.z1 / 1000).toFloat(), part.color)
             }
+hl = false
 
             // Pillars: concrete posts, up through the slab when a floor stands on them, like full walls.
             kind = KIND_PLAIN
             for (pl in plan.pillars) {
                 if (Pillars.inWall(plan, pl)) continue
                 room = -1
+                hl = mark?.isIt(fi, "pillar", pl.id) == true
                 val ph = (Pillars.height(plan, pl) + if (fi < root.floors.size && pl.height == null) SLAB else 0) / 1000f
                 box(Pillars.corners(pl), 0f, ph, 0xC4BFB5)
             }
+hl = false
 
             // Fences: posts and an infill that looks like the kind.
             // Fences on the ground: all of them, once, whenever the ground is shown, whichever level they were drawn on.
@@ -547,6 +563,7 @@ class Mesh(
             kind = KIND_PLAIN
             for (i in if (Layer.FURNITURE in hidden) emptyList() else plan.items) {
                 room = roomAt(P(i.x.toDouble(), i.y.toDouble()))
+                hl = mark?.isIt(fi, "item", i.id) == true
                 val c = Interior.corners(i)
                 // on the ground round the house, a thing standing in a dip goes down with it
                 val dz = if (fi == SITE || fi == root.groundFloor) dipDrop(P(i.x.toDouble(), i.y.toDouble())) else 0f
@@ -560,10 +577,12 @@ class Mesh(
                     box(listOf(s0, s1, e1, e0), 0f, rise * (k + 1) / n, if (k % 2 == 0) 0xB08D6A else 0xA27F5D)
                 }
             }
+hl = false
 
             // 3D models (from Idea 3D): their triangles as they are, turned and placed on this level
             if (Layer.FURNITURE !in hidden) for (m in plan.models) {
                 room = roomAt(P(m.x.toDouble(), m.y.toDouble()))
+                hl = mark?.isIt(fi, "model", m.id) == true
                 val mdz = if (fi == SITE || fi == root.groundFloor) dipDrop(P(m.x.toDouble(), m.y.toDouble())) * 1000f else 0f
                 val a = Math.toRadians(m.rot.toDouble()); val ca = Math.cos(a).toFloat(); val sa = Math.sin(a).toFloat()
                 for (part in m.parts) {
@@ -585,10 +604,12 @@ class Mesh(
                     }
                 }
             }
+hl = false
 
             // Electrical points: plates on the wall at their height (they go down with a lowered wall), lamps hanging.
             val lights = ArrayList<Light>()
             for (p in if (Layer.ELECTRIC in hidden) emptyList() else Interior.place(plan)) {
+                hl = mark?.isIt(fi, "point", p.point.id) == true
                 if (p.point.kind == PointKind.LAMP) {
                     kind = KIND_PLAIN
                     room = roomAt(p.face)
@@ -621,6 +642,7 @@ class Mesh(
                     }
                 }
             }
+hl = false
 
             // Drawn cables: thin red bars along the wall and the ceiling (or floor).
             kind = KIND_PLAIN
@@ -658,4 +680,9 @@ class Mesh(
             return Mesh(out.toFloatArray(), minX, minZ, maxX, maxZ, root.elevation(top) / 1000f + root.floor(top).wallHeight / 1000f, open, lights, groundVerts, groundY)
         }
     }
+}
+
+/** What is picked on the plan, to blink in 3D: on level [level], a [what] ("wall", "room", "stair"…) with [id], or a room by a point [at] in it. */
+data class Mark(val level: Int, val what: String, val id: Int = 0, val at: P? = null) {
+    fun isIt(l: Int, w: String, i: Int) = l == level && w == what && i == id
 }

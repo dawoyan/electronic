@@ -155,6 +155,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A plan point (mm) the 3D view should start inside, set by "View inside" or a link from elektronik. */
     var insideAt: P? = null
+    /** What was picked on the plan when 3D was opened: it blinks there. */
+    var mark3d by mutableStateOf<com.dawoyan.roomik.core.Mark?>(null)
     /** A room the editor should select and show, by its lasting id; set by a link from elektronik. */
     var focusRoom by mutableStateOf<String?>(null)
 
