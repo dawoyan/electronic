@@ -507,4 +507,6 @@
     <string name="pick_source">Source</string>
     <string name="pick_source_hint">Tap the board, junction box or device that feeds it</string>
     <string name="area_level_cm">Level, cm (−60 lower, +40 higher)</string>
+    <string name="level_area">Level area</string>
+    <string name="s_ground">Ground (no cover)</string>
 </resources>

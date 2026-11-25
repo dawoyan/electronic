@@ -61,4 +61,40 @@ object Terrain {
         }
         return out
     }
+
+    /**
+     * The polygon [poly] (a room's floor) without the [holes] that cross it, as rectangles in rows; null when no hole
+     * touches it (it is filled whole as before).
+     */
+    fun cut(poly: List<P>, holes: List<List<P>>): List<List<P>>? {
+        if (poly.size < 3) return null
+        val y0 = poly.minOf { it.y }; val y1 = poly.maxOf { it.y }; val x0 = poly.minOf { it.x }; val x1 = poly.maxOf { it.x }
+        val hs = holes.filter { h -> h.size >= 3 && h.maxOf { it.x } > x0 && h.minOf { it.x } < x1 && h.maxOf { it.y } > y0 && h.minOf { it.y } < y1 &&
+            (h.any { Geo.inside(it, poly) } || poly.any { Geo.inside(it, h) } || h.indices.any { k -> poly.indices.any { j ->
+                Geo.intersect(h[k], h[(k + 1) % h.size], poly[j], poly[(j + 1) % poly.size]) != null } }) }
+        if (hs.isEmpty()) return null
+        val cuts = (poly.map { it.y } + hs.flatMap { h -> h.map { it.y } }).filter { it in y0..y1 }.distinct().sorted()
+        val ys = ArrayList<Double>()
+        for (k in cuts.indices) {
+            ys += cuts[k]
+            if (k + 1 < cuts.size) { val n = Math.ceil((cuts[k + 1] - cuts[k]) / ROW).toInt(); for (i in 1 until n) ys += cuts[k] + (cuts[k + 1] - cuts[k]) * i / n }
+        }
+        val out = ArrayList<List<P>>()
+        for (k in 0 until ys.size - 1) {
+            val a = ys[k]; val b = ys[k + 1]
+            if (b - a < 0.5) continue
+            val mid = (a + b) / 2
+            val holeIv = union(hs.flatMap { spans(it, mid) })
+            for ((s0, s1) in spans(poly, mid)) {
+                var x = s0
+                for ((h0, h1) in holeIv) {
+                    if (h1 <= x || h0 >= s1) continue
+                    if (h0 > x) out += listOf(P(x, a), P(h0, a), P(h0, b), P(x, b))
+                    x = maxOf(x, h1)
+                }
+                if (x < s1) out += listOf(P(x, a), P(s1, a), P(s1, b), P(x, b))
+            }
+        }
+        return out
+    }
 }

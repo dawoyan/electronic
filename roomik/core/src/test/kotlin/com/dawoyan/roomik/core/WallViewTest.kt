@@ -201,4 +201,15 @@ class WallViewTest {
         val top = WallView.roomFaces(p, room).minBy { f -> f.at(f.length / 2).y }
         assertTrue(WallView.build(p, top).shapes.isEmpty())
     }
+
+    @Test fun aDipInsideARoomCutsItsFloor() {
+        val room = listOf(P(0.0, 0.0), P(10000.0, 0.0), P(10000.0, 8000.0), P(0.0, 8000.0))
+        val dip = listOf(P(2000.0, 2000.0), P(5000.0, 2000.0), P(5000.0, 4000.0), P(2000.0, 4000.0))
+        val pieces = Terrain.cut(room, listOf(dip))!!
+        fun area(q: List<P>) = (q[1].x - q[0].x) * (q[2].y - q[1].y)
+        assertEquals(10000.0 * 8000 - 3000.0 * 2000, pieces.sumOf { area(it) }, 1.0)
+        assertTrue(pieces.none { Geo.inside(P(3500.0, 3000.0), it) })
+        // a dip elsewhere leaves the floor whole
+        assertEquals(null, Terrain.cut(room, listOf(dip.map { P(it.x + 20000, it.y) })))
+    }
 }

@@ -113,6 +113,8 @@ class Mesh(
                     // a path lying in a dip goes down with it
                     val inDip = if (rd.closed) null else dips.firstOrNull { d -> val poly = d.points.map { P(it.x.toDouble(), it.y.toDouble()) }; pts.all { Geo.inside(it, poly) } }
                     val y = groundY + lift + (inDip?.level ?: 0) / 1000f
+                    // an area of plain ground at the ground's own level: nothing to show
+                    if (rd.closed && rd.surface == Surface.GROUND && rd.level == 0) continue
                     if (rd.closed && pts.size >= 3) {
                         // Landscape areas are flat polygons: grass, gravel and paving sit on the site, at their own level
                         val ly = y + rd.level / 1000f
@@ -235,7 +237,11 @@ class Mesh(
                 val fill = Stairs.fillAround(r.polygon, if (!onSite && fi > -root.basements.size) Stairs.wells(root.floor(fi - 1)) else emptyList())
                 if (!onSite && (fi != -root.basements.size || low > fi)) for ((a, b, cc) in fill) { v(cc, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(b, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4); v(a, -SLAB / 1000f, 0f, -1f, 0f, 0xFAF8F4) }
                 val c = Palette.floor(r, index)
-                for ((a, b, cc) in fill) { v(a, 0f, 0f, 1f, 0f, c); v(b, 0f, 0f, 1f, 0f, c); v(cc, 0f, 0f, 1f, 0f, c) }
+                // on the floor standing on the ground, a lowered area under the room takes its floor away there
+                val cutFloor = if (fi == root.groundFloor && dips.isNotEmpty())
+                    Terrain.cut(r.polygon, dips.map { d -> d.points.map { P(it.x.toDouble(), it.y.toDouble()) } }) else null
+                if (cutFloor != null) for (q in cutFloor) for (i in intArrayOf(0, 2, 1, 0, 3, 2)) v(q[i], 0f, 0f, 1f, 0f, c)
+                else for ((a, b, cc) in fill) { v(a, 0f, 0f, 1f, 0f, c); v(b, 0f, 0f, 1f, 0f, c); v(cc, 0f, 0f, 1f, 0f, c) }
             }
 
             // A plinth under the ground floor's walls, down to the ground when the house stands above it.

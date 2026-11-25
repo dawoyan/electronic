@@ -1777,7 +1777,7 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
         // roads and paths under everything: a wide band of the surface, its edges a little darker
         for (rd in plan.roads) {
             // Closed grass is a ground layer. It is drawn after the floor plan below so it remains visible.
-            if (rd.closed && rd.surface == Surface.GRASS) continue
+            if (rd.closed && (rd.surface == Surface.GRASS || rd.surface == Surface.GROUND)) continue
             val pts = rd.points.map { ed.toScreen(P(it.x.toDouble(), it.y.toDouble())) }
             val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; if (rd.closed) close() }
             val wpx = maxOf(4.dp.toPx(), rd.width * ed.scale)
@@ -1820,11 +1820,14 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
             }
         }
         // areas lower or higher than the ground round them: shaded (darker down, lighter up), dashed edge, their level written
-        for (rd in plan.roads.filter { it.closed && it.level != 0 && it.points.size >= 3 }) {
+        val siteLevels = vm.root?.takeIf { vm.floor == it.groundFloor }?.site?.roads.orEmpty().filter { it.closed && it.level != 0 }
+        for (rd in plan.roads.filter { it.closed && (it.level != 0 || it.surface == Surface.GROUND) && it.points.size >= 3 } + siteLevels) {
+            val mine = rd !in siteLevels
             val pts = rd.points.map { ed.toScreen(P(it.x.toDouble(), it.y.toDouble())) }
             val pth = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() }
-            drawPath(pth, if (rd.level < 0) Color(0x33000000) else Color(0x40FFFFFF))
-            drawPath(pth, Color(0xFF5A4632), style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 7f))))
+            drawPath(pth, if (rd.level < 0) Color(0x33000000) else if (rd.level > 0) Color(0x40FFFFFF) else Color(0x18000000))
+            val picked = mine && sel is Sel.RoadSel && sel.id == rd.id
+            drawPath(pth, if (picked) accent else Color(0xFF5A4632).copy(alpha = if (mine) 1f else 0.6f), style = Stroke((if (picked) 3 else 2).dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 7f))))
             val c = Offset(pts.map { it.x }.average().toFloat(), pts.map { it.y }.average().toFloat())
             label(tm, (if (rd.level < 0) "↓ " else "↑ ") + levelText(rd.level) + " " + tx(lang, "cm", "см", "սմ"), c, TextStyle(fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold), Color(0xCC5A4632))
         }
@@ -3299,12 +3302,18 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                         // Interior has the house's things, Backyard the yard's: each menu its own, no switching between them
                         val outside = rowTool == Tool.YARD
                         // Keep the primary Backyard action at the start of the row; it must never be hidden after assets.
-                        if (rowTool == Tool.YARD) FilterChip(ed.tool == Tool.YARD && ed.roadArea, onClick = {
+                        if (rowTool == Tool.YARD) FilterChip(ed.tool == Tool.YARD && ed.roadArea && ed.surface != Surface.GROUND, onClick = {
                             finishDrawing(vm, ed)
-                            if (ed.tool == Tool.YARD && ed.roadArea) { ed.roadArea = false; return@FilterChip }
+                            if (ed.tool == Tool.YARD && ed.roadArea && ed.surface != Surface.GROUND) { ed.roadArea = false; return@FilterChip }
                             ed.roadArea = true; ed.surface = Surface.GRASS; ed.yardKind = null; ed.itemKind = null; vm.assetToPlace = null; ed.sel = null
                             DebugLog.add("Backyard draw mode: grass polygon on SITE")
                         }, label = { Text("✏ " + stringResource(R.string.draw_grass_area)) })
+                        // an area of another level: drawn the same way, just ground, 60 cm lower to start with
+                        if (rowTool == Tool.YARD) FilterChip(ed.tool == Tool.YARD && ed.roadArea && ed.surface == Surface.GROUND, onClick = {
+                            finishDrawing(vm, ed)
+                            if (ed.tool == Tool.YARD && ed.roadArea && ed.surface == Surface.GROUND) { ed.roadArea = false; ed.surface = Surface.GRASS; return@FilterChip }
+                            ed.roadArea = true; ed.surface = Surface.GROUND; ed.yardKind = null; ed.itemKind = null; vm.assetToPlace = null; ed.sel = null
+                        }, label = { Text("⇅ " + stringResource(R.string.level_area)) })
                         Box(Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant))
                         // the library of 3D assets (from Idea 3D or files): choose one and the floor, then tap where it goes
                         val placing = vm.assetToPlace
@@ -4742,7 +4751,10 @@ private fun finishDrawing(vm: AppViewModel, ed: EditorState) {
         ed.tool == Tool.FENCE -> PlanOps.addFence(plan, ed.fenceKind, pts).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.FenceSel(it.fences.last().id) } }
         ed.tool == Tool.ROAD -> PlanOps.addRoad(plan, pts, ed.surface, ed.roadWidth, ed.roadArea).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.RoadSel(it.roads.last().id) } }
         // Backyard areas are always a closed ground polygon: no road width, caps or extra space.
-        ed.tool == Tool.YARD -> PlanOps.addRoad(plan, pts, Surface.GRASS, ed.roadWidth, closed = true).let { if (it !== plan) { DebugLog.add("Backyard saved: floor=${vm.floor}, grass polygon points=${pts.size}"); vm.commit(it); ed.sel = Sel.RoadSel(it.roads.last().id) } }
+        ed.tool == Tool.YARD -> PlanOps.addRoad(plan, pts, if (ed.surface == Surface.GROUND) Surface.GROUND else Surface.GRASS, ed.roadWidth, closed = true)
+            // a level area: just the ground, 60 cm lower to start with (changed with ⇅)
+            .let { p -> if (ed.surface == Surface.GROUND && p !== plan) p.copy(roads = p.roads.dropLast(1) + p.roads.last().copy(level = -600)) else p }
+            .let { if (it !== plan) { DebugLog.add("Backyard saved: floor=${vm.floor}, grass polygon points=${pts.size}"); vm.commit(it); ed.sel = Sel.RoadSel(it.roads.last().id) } }
         ed.tool == Tool.SYSTEMS && ed.systemMode == "pipe" -> PlanOps.addPipe(plan, ed.system ?: SystemKind.WATER_COLD, pts).let { if (it !== plan) { vm.commit(it); ed.sel = Sel.PipeSel(it.pipes.last().id) } }
     }
 }
@@ -4780,7 +4792,7 @@ fun gateName(k: GateKind): String = stringResource(when (k) { GateKind.SWING -> 
 
 @Composable
 fun surfaceName(k: Surface): String = stringResource(when (k) { Surface.ASPHALT -> R.string.s_asphalt; Surface.CONCRETE -> R.string.s_concrete; Surface.PAVERS -> R.string.s_pavers
-    Surface.STONE -> R.string.s_stone; Surface.GRAVEL -> R.string.s_gravel; Surface.DIRT -> R.string.s_dirt; Surface.GRASS -> R.string.s_grass; Surface.GRASS_GRID -> R.string.s_grass_grid })
+    Surface.STONE -> R.string.s_stone; Surface.GRAVEL -> R.string.s_gravel; Surface.DIRT -> R.string.s_dirt; Surface.GRASS -> R.string.s_grass; Surface.GRASS_GRID -> R.string.s_grass_grid; Surface.GROUND -> R.string.s_ground })
 
 /** A chip that opens a short list to pick from. */
 @Composable

@@ -312,7 +312,9 @@ data class Opening(
 
 /** What a road or path is made of, with its colour. */
 @Serializable
-enum class Surface(val color: Int) { ASPHALT(0x4A4D52), CONCRETE(0xB9B6AE), PAVERS(0xA87E66), STONE(0x8A8580), GRAVEL(0xA79F90), DIRT(0x9C8668), GRASS(0x67A84D), GRASS_GRID(0x7E9A6A) }
+enum class Surface(val color: Int) { ASPHALT(0x4A4D52), CONCRETE(0xB9B6AE), PAVERS(0xA87E66), STONE(0x8A8580), GRAVEL(0xA79F90), DIRT(0x9C8668), GRASS(0x67A84D), GRASS_GRID(0x7E9A6A),
+    /** Just the ground, at another level: an area drawn only to be higher or lower, nothing laid on it. */
+    GROUND(0x8FA67F) }
 
 /** A road, drive or path on the ground: along [points] (plan mm), [width] mm wide, of [surface]. */
 @Serializable

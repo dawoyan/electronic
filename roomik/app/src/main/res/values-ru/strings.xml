@@ -507,4 +507,6 @@
     <string name="pick_source">Источник</string>
     <string name="pick_source_hint">Нажмите на щит, распаечную коробку или устройство, от которого питать</string>
     <string name="area_level_cm">Уровень, см (−60 ниже, +40 выше)</string>
+    <string name="level_area">Перепад уровня</string>
+    <string name="s_ground">Земля (без покрытия)</string>
 </resources>

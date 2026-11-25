@@ -507,4 +507,6 @@
     <string name="pick_source">Աղբյուր</string>
     <string name="pick_source_hint">Սեղմեք վահանի, բաշխիչ տուփի կամ սարքի վրա, որից սնվի</string>
     <string name="area_level_cm">Մակարդակ, սմ (−60 ցածր, +40 բարձր)</string>
+    <string name="level_area">Մակարդակի տարածք</string>
+    <string name="s_ground">Գետին (առանց ծածկի)</string>
 </resources>
