@@ -1481,6 +1481,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                         }
                         // an arrow by the wall tapped: that side of it opens, seen straight on
                         lookHit != null -> ed.wallView = Triple(lookHit.walls, lookHit.toViewer, lookHit.at(lookHit.length / 2))
+                        // The Door tool also places a pedestrian gate when tapped on a fence.
+                        ed.tool == Tool.DOOR && before.fences.any { Fences.project(it, w).second <= 40.dp.toPx() / ed.scale } -> {
+                            val (f, pr) = before.fences.map { it to Fences.project(it, w) }.minBy { it.second.second }
+                            val kind = GateKind.WICKET
+                            vm.commit(PlanOps.updateFence(before, f.copy(gates = f.gates + Gate(pr.first.roundToInt(), kind.width, kind))), before)
+                            ed.sel = Sel.FenceSel(f.id); ed.gateIndex = f.gates.size
+                        }
                         // a gate of the fence picked is picked by tapping it
                         gateHit != null -> ed.gateIndex = gateHit
                         // the L / R arrow of the wall picked: choose the stone for that side
@@ -3954,8 +3961,10 @@ internal fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms
                         val kinds = GateKind.entries
                         if (ed.gatePlacing != null || ed.gateMoving)
                             FilterChip(true, onClick = { ed.gatePlacing = null; ed.gateMoving = false }, label = { Text("✕ " + stringResource(R.string.gate_tap)) })
-                        else if (gate == null)
-                            ChipMenu("+ " + stringResource(R.string.gate), kinds.map { gateName(it) }) { ed.gatePlacing = kinds[it] }
+                        else {
+                            AssistChip(onClick = { ed.gateIndex = null; ed.gatePlacing = GateKind.WICKET }, label = { Text("+ " + stringResource(R.string.door)) })
+                            ChipMenu("+ " + stringResource(R.string.gate), kinds.map { gateName(it) }) { ed.gateIndex = null; ed.gatePlacing = kinds[it] }
+                        }
                         if (gate != null && !ed.gateMoving) {
                             // the gate picked: its kind, width, place; gone with ✕
                             ChipMenu(gateName(gate.kind), kinds.map { gateName(it) }) { k ->
