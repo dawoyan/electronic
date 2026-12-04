@@ -1060,7 +1060,22 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                 val target = to
                 if (target != null) {
                     if (Circuits.mixes(base, from, target)) ed.toast = R.string.mixed_circuits
-                    val via = followVia(base, from, Lines.straighten(listOf(at(from)) + prefix + path.drop(1)).drop(1).dropLast(1), target)
+                    var via = followVia(base, from, Lines.straighten(listOf(at(from)) + prefix + path.drop(1)).drop(1).dropLast(1), target)
+                    // a run along the wall the cable leaves is laid against that wall, not out in the room
+                    // (no piece going out of the wall and back); a junction box at the far end slides along with it
+                    fun fit(pts: List<P>, dev: Int, far: Int): List<P> {
+                        val s = com.dawoyan.roomik.core.WallExit.snap(base, dev, pts)
+                        if (s === pts) return pts
+                        val endAt = at(far)
+                        if ((s.last() - endAt).len < 1) return s
+                        val moved = com.dawoyan.roomik.core.WallExit.moveBox(base, far, s.last()) ?: return pts
+                        base = moved
+                        return s
+                    }
+                    var full = listOf(at(from)) + via + at(target)
+                    full = fit(full, from, target)
+                    full = fit(full.reversed(), target, from).reversed()
+                    via = Lines.straighten(full).drop(1).dropLast(1)
                     val after = PlanOps.addRoute(base, from, target, via, ed.routeLevel)
                     vm.commit(after, before)
                     ed.routeFrom = null; ed.routeVia = emptyList()

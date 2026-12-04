@@ -72,3 +72,50 @@ object Cables {
         floors.flatMap { f -> f.routes.map { Triple(it.cores, it.mm2, length(f, it)) } }.groupBy { it.first to it.second }
             .map { (k, l) -> Triple(k.first, k.second, l.sumOf { it.third }) }.sortedWith(compareBy({ it.second }, { it.first }))
 }
+
+/** How a drawn cable leaves a socket or switch in a wall. */
+object WallExit {
+    /**
+     * [pts] (a cable on the plan, mm, starting at wall device [dev]'s point in the wall) with its first run along the
+     * wall put against the wall at [Autoroute.LANE] from its face: a fitter runs it down the wall (or in it), never out
+     * into the room and back. Only when the cable comes straight out of the wall, turns within [reach] of the face and
+     * then runs along the wall. Returns [pts] unchanged otherwise.
+     */
+    fun snap(plan: Plan, dev: Int, pts: List<P>, reach: Double = 400.0): List<P> {
+        if (pts.size < 3) return pts
+        val pp = Interior.place(plan).firstOrNull { it.point.id == dev } ?: return pts
+        if (pp.point.kind.free) return pts
+        val n = pp.normal.let { if (it.len < 1e-6) return pts else it.norm() }
+        val p0 = pts[0]; val p1 = pts[1]; val p2 = pts[2]
+        val out = p1 - p0
+        if (dot(out, n) <= 0 || kotlin.math.abs(cross(out, n)) > 1) return pts
+        val dist = dot(p1 - pp.face, n)
+        if (dist > reach) return pts
+        val run = p2 - p1
+        if (run.len < 1 || kotlin.math.abs(dot(run, n)) > 1) return pts
+        val shift = n * (Autoroute.LANE - dist)
+        if (shift.len < 1) return pts
+        return pts.toMutableList().also { it[1] = p1 + shift; it[2] = p2 + shift }
+    }
+
+    /**
+     * Junction box [id] moved to [to] when it can slide along the cables it joins (each of them meets it running along
+     * the move); null when it cannot.
+     */
+    fun moveBox(plan: Plan, id: Int, to: P): Plan? {
+        val box = plan.points.firstOrNull { it.id == id && it.kind == PointKind.JUNCTION } ?: return null
+        val at = P(box.x.toDouble(), box.y.toDouble())
+        val d = to - at
+        if (d.len < 1) return plan
+        val dir = d.norm()
+        for (r in plan.routes.filter { it.from == id || it.to == id }) {
+            val pts = Cables.plan(plan, r) ?: return null
+            val q = if (r.from == id) pts[1] else pts[pts.size - 2]
+            val v = q - at
+            // the cable must run along the move, and on past where the box goes
+            if (kotlin.math.abs(cross(v, dir)) > 1) return null
+            if (dot(v, dir) > 0 && dot(v, dir) < d.len + 50) return null
+        }
+        return plan.copy(points = plan.points.map { if (it.id == id) it.copy(x = Math.round(to.x).toInt(), y = Math.round(to.y).toInt()) else it })
+    }
+}
