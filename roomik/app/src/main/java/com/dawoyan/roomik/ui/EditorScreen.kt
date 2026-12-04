@@ -213,6 +213,7 @@ import com.dawoyan.roomik.core.Room
 import com.dawoyan.roomik.core.Rooms
 import com.dawoyan.roomik.core.WallShapes
 import com.dawoyan.roomik.core.dot
+import com.dawoyan.roomik.core.cross
 import kotlin.math.abs
 import kotlinx.coroutines.flow.drop
 import kotlin.math.roundToInt
@@ -2776,8 +2777,20 @@ fun routePlan(plan: Plan, r: com.dawoyan.roomik.core.Route): List<P>? {
 /** A cable as drawn: from the icon of a wall device to the wall, along its way, and up to the other device's icon (plan mm). */
 private fun routeDrawn(plan: Plan, r: com.dawoyan.roomik.core.Route, placed: List<com.dawoyan.roomik.core.PlacedPoint>): List<P>? {
     val pts = routePlan(plan, r) ?: return null
-    fun icon(id: Int) = placed.firstOrNull { it.point.id == id }?.takeIf { !it.point.kind.free }?.let { symbolAt(it) }
-    return Lines.straighten(listOfNotNull(icon(r.from)) + pts + listOfNotNull(icon(r.to)))
+    fun wallDev(id: Int) = placed.firstOrNull { it.point.id == id }?.takeIf { !it.point.kind.free }
+    /** [line] (starting at the device in the wall) begun at the device's icon; when the cable comes straight out of
+     *  the wall, past the icon, it is drawn from the icon on, not into the wall and back out (no spike). */
+    fun fromIcon(line: List<P>, d: com.dawoyan.roomik.core.PlacedPoint?): List<P> {
+        if (d == null) return line
+        val icon = symbolAt(d)
+        if (line.size >= 2) {
+            val out = line[1] - line[0]
+            if (out.len >= 1 && kotlin.math.abs(cross(out, d.normal)) < 1.0 && dot(out, d.normal) > 0) return listOf(icon) + line.drop(1)
+        }
+        return listOf(icon) + line
+    }
+    val a = fromIcon(pts, wallDev(r.from))
+    return Lines.straighten(fromIcon(a.reversed(), wallDev(r.to)).reversed())
 }
 
 /**
