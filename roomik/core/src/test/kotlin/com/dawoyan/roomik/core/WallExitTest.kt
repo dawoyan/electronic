@@ -50,3 +50,12 @@ class WallExitLeanTest {
         assertEquals(820, t.routes.first { it.from == 1 }.via[0].x)
     }
 }
+
+class WallExitSquareTest {
+    @Test fun slantsGetTurnsAndLeaveTheWallStraight() {
+        // a socket facing +x at (0,0); next turn ahead and below: out along x first, then down
+        val s = WallExit.square(listOf(P(0.0, 0.0), P(500.0, 300.0), P(600.0, 1000.0)), P(1.0, 0.0), null)
+        assertEquals(listOf(P(0.0, 0.0), P(500.0, 0.0), P(500.0, 1000.0), P(600.0, 1000.0)), s)
+        for ((a, b) in s.zipWithNext()) kotlin.test.assertTrue(kotlin.math.abs(a.x - b.x) < 1 || kotlin.math.abs(a.y - b.y) < 1)
+    }
+}

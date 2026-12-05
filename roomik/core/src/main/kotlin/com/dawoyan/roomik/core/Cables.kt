@@ -101,6 +101,41 @@ object WallExit {
         return pts.toMutableList().also { it[1] = p1 + shift; it[2] = p2 + shift }
     }
 
+    /** The axis (x or y) nearest the way out of the wall device [dev], or null for one hanging free. */
+    fun axis(plan: Plan, dev: Int): P? {
+        val pp = Interior.place(plan).firstOrNull { it.point.id == dev } ?: return null
+        if (pp.point.kind.free) return null
+        val n = pp.normal
+        if (n.len < 1e-6) return null
+        return if (kotlin.math.abs(n.x) >= kotlin.math.abs(n.y)) P(kotlin.math.sign(n.x), 0.0) else P(0.0, kotlin.math.sign(n.y))
+    }
+
+    /**
+     * [pts] with a right-angle turn put into every slanting run: a run leaving a wall device ([na] at the start, [nb] at
+     * the end) comes straight out of its wall first when the next turn is in front of it, else goes along the wall
+     * first; any other slanting run carries on the way the run before it went, then turns.
+     */
+    fun square(pts: List<P>, na: P?, nb: P?): List<P> {
+        if (pts.size < 2) return pts
+        val out = arrayListOf(pts[0])
+        for (i in 1 until pts.size) {
+            val l = out.last(); val q = pts[i]
+            if (kotlin.math.abs(l.x - q.x) >= 1 && kotlin.math.abs(l.y - q.y) >= 1) {
+                val first = out.size == 1; val last = i == pts.size - 1
+                val elbow = when {
+                    first && na != null -> if (dot(q - l, na) > 0) l + na * dot(q - l, na) else q - na * dot(q - l, na)
+                    last && nb != null -> if (dot(l - q, nb) > 0) q + nb * dot(l - q, nb) else l - nb * dot(l - q, nb)
+                    out.size >= 2 && kotlin.math.abs(out[out.size - 2].y - l.y) < 1 -> P(q.x, l.y)   // was along x: on along x
+                    out.size >= 2 -> P(l.x, q.y)
+                    else -> P(q.x, l.y)
+                }
+                out += elbow
+            }
+            out += q
+        }
+        return Lines.straighten(out)
+    }
+
     /** Every cable of [plan] leaving a wall device along its wall laid against it ([snap]); boxes slide where they must. */
     fun tidy(plan: Plan): Plan {
         var p = plan
@@ -108,7 +143,10 @@ object WallExit {
             val r = p.routes.firstOrNull { it.id == rid } ?: continue
             fun raw(id: Int) = p.points.firstOrNull { it.id == id }?.let { P(it.x.toDouble(), it.y.toDouble()) }
             val a = raw(r.from) ?: continue; val b = raw(r.to) ?: continue
-            var full = listOf(a) + r.via.map { P(it.x.toDouble(), it.y.toDouble()) } + b
+            val raw0 = listOf(a) + r.via.map { P(it.x.toDouble(), it.y.toDouble()) } + b
+            val sq = square(raw0, axis(p, r.from), axis(p, r.to))
+            // a slanting cable squared may double back on itself: that is taken out (only when it was slanting)
+            var full = if (sq.size != Lines.straighten(raw0).size || sq != Lines.straighten(raw0)) Autoroute.despike(p, sq) else sq
             var q = p
             fun fit(pts: List<P>, dev: Int, far: Int, farAt: P): List<P> {
                 val s = snap(q, dev, pts)

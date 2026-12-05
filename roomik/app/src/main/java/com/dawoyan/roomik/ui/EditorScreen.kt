@@ -2783,11 +2783,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.lineHandles(hs: Lis
 }
 
 /** A drawn cable on the plan (mm): from its first point through its turns to its last. */
-fun routePlan(plan: Plan, r: com.dawoyan.roomik.core.Route): List<P>? {
-    val a = plan.points.firstOrNull { it.id == r.from } ?: return null
-    val b = plan.points.firstOrNull { it.id == r.to } ?: return null
-    return listOf(P(a.x.toDouble(), a.y.toDouble())) + r.via.map { P(it.x.toDouble(), it.y.toDouble()) } + P(b.x.toDouble(), b.y.toDouble())
-}
+fun routePlan(plan: Plan, r: com.dawoyan.roomik.core.Route): List<P>? =
+    // from where the cable comes out of the wall's face, never from the device's point in the middle of the wall
+    com.dawoyan.roomik.core.Cables.plan(plan, r)
 
 /** A cable as drawn: from the icon of a wall device to the wall, along its way, and up to the other device's icon (plan mm). */
 private fun routeDrawn(plan: Plan, r: com.dawoyan.roomik.core.Route, placed: List<com.dawoyan.roomik.core.PlacedPoint>): List<P>? {
