@@ -2800,7 +2800,7 @@ private fun routeDrawn(plan: Plan, r: com.dawoyan.roomik.core.Route, placed: Lis
         val icon = symbolAt(d)
         if (line.size >= 2) {
             val out = line[1] - line[0]
-            if (out.len >= 1 && kotlin.math.abs(cross(out, d.normal)) < 1.0 && dot(out, d.normal) > 0) return listOf(icon) + line.drop(1)
+            if (out.len >= 1 && kotlin.math.abs(cross(out, d.normal)) < 0.15 * out.len + 1 && dot(out, d.normal) > 0) return listOf(icon) + line.drop(1)
         }
         return listOf(icon) + line
     }

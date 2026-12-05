@@ -212,7 +212,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val source = if (p.schemaVersion < 3) clearLegacyGrass(p) else p
         // Plans from older versions get lasting room ids here, which elektronik knows the rooms by.
         fun fix(f0: Plan): Plan {
-            val f = com.dawoyan.roomik.core.Stairs.migrate(f0)
+            val f = com.dawoyan.roomik.core.WallExit.tidy(com.dawoyan.roomik.core.Stairs.migrate(f0))
             return if (f.rooms.size != Rooms.detect(f).size || f.rooms.any { it.id.isEmpty() }) Rooms.rematch(f) else f
         }
         // boards sharing a lasting id get their own, so each can be picked as another's source

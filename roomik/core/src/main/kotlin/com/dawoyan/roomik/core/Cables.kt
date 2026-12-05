@@ -85,30 +85,57 @@ object WallExit {
         if (pts.size < 3) return pts
         val pp = Interior.place(plan).firstOrNull { it.point.id == dev } ?: return pts
         if (pp.point.kind.free) return pts
-        val n = pp.normal.let { if (it.len < 1e-6) return pts else it.norm() }
+        val n0 = pp.normal
+        if (n0.len < 1e-6) return pts
+        // the wall may lean a little: the cable runs along x and y, so its way out is the axis nearest the wall's normal
+        val n = if (kotlin.math.abs(n0.x) >= kotlin.math.abs(n0.y)) P(kotlin.math.sign(n0.x), 0.0) else P(0.0, kotlin.math.sign(n0.y))
         val p0 = pts[0]; val p1 = pts[1]; val p2 = pts[2]
         val out = p1 - p0
-        if (dot(out, n) <= 0 || kotlin.math.abs(cross(out, n)) > 1) return pts
+        if (out.len < 1 || dot(out, n) <= 0 || kotlin.math.abs(cross(out, n)) > 0.15 * out.len + 1) return pts
         val dist = dot(p1 - pp.face, n)
         if (dist > reach) return pts
         val run = p2 - p1
-        if (run.len < 1 || kotlin.math.abs(dot(run, n)) > 1) return pts
+        if (run.len < 1 || kotlin.math.abs(dot(run, n)) > 0.15 * run.len + 1) return pts
         val shift = n * (Autoroute.LANE - dist)
         if (shift.len < 1) return pts
         return pts.toMutableList().also { it[1] = p1 + shift; it[2] = p2 + shift }
+    }
+
+    /** Every cable of [plan] leaving a wall device along its wall laid against it ([snap]); boxes slide where they must. */
+    fun tidy(plan: Plan): Plan {
+        var p = plan
+        for (rid in plan.routes.map { it.id }) {
+            val r = p.routes.firstOrNull { it.id == rid } ?: continue
+            fun raw(id: Int) = p.points.firstOrNull { it.id == id }?.let { P(it.x.toDouble(), it.y.toDouble()) }
+            val a = raw(r.from) ?: continue; val b = raw(r.to) ?: continue
+            var full = listOf(a) + r.via.map { P(it.x.toDouble(), it.y.toDouble()) } + b
+            var q = p
+            fun fit(pts: List<P>, dev: Int, far: Int, farAt: P): List<P> {
+                val s = snap(q, dev, pts)
+                if (s === pts || (s.last() - farAt).len < 1) return s
+                q = moveBox(q, far, s.last(), rid) ?: return pts
+                return s
+            }
+            full = fit(full, r.from, r.to, b)
+            full = fit(full.reversed(), r.to, r.from, a).reversed()
+            val via = Lines.straighten(full).drop(1).dropLast(1).mapIndexed { i, v -> Node(i, Math.round(v.x).toInt(), Math.round(v.y).toInt()) }
+            if (via.map { it.x to it.y } == r.via.map { it.x to it.y } && q === p) continue
+            p = q.copy(routes = q.routes.map { if (it.id == rid) it.copy(via = via) else it })
+        }
+        return p
     }
 
     /**
      * Junction box [id] moved to [to] when it can slide along the cables it joins (each of them meets it running along
      * the move); null when it cannot.
      */
-    fun moveBox(plan: Plan, id: Int, to: P): Plan? {
+    fun moveBox(plan: Plan, id: Int, to: P, except: Int? = null): Plan? {
         val box = plan.points.firstOrNull { it.id == id && it.kind == PointKind.JUNCTION } ?: return null
         val at = P(box.x.toDouble(), box.y.toDouble())
         val d = to - at
         if (d.len < 1) return plan
         val dir = d.norm()
-        for (r in plan.routes.filter { it.from == id || it.to == id }) {
+        for (r in plan.routes.filter { (it.from == id || it.to == id) && it.id != except }) {
             val pts = Cables.plan(plan, r) ?: return null
             val q = if (r.from == id) pts[1] else pts[pts.size - 2]
             val v = q - at

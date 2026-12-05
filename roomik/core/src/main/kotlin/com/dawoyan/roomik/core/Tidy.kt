@@ -13,6 +13,7 @@ object Tidy {
         var p = plan
         if (p.walls.isNotEmpty()) p = Arrange.simplify(p, p.nodes.map { it.id }.toSet()).first
         if (p.fences.any { it.points.size > 2 }) p = p.copy(fences = p.fences.map { fence(it) })
+        if (p.routes.isNotEmpty()) p = WallExit.tidy(p)
         return p
     }
 

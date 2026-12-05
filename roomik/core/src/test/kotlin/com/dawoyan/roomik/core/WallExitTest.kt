@@ -22,3 +22,31 @@ class WallExitTest {
         assertEquals(pts, WallExit.snap(p, 1, pts))
     }
 }
+
+class WallExitLeanTest {
+    @Test fun leaningWallStillLaidAgainst() {
+        // a wall leaning slightly: x 1000 at y 0, x 1020 at y 3000
+        var p = PlanOps.addWall(Plan("t", "t"), 1000, 0, 1020, 3000, 200)
+        val n = P(-3000.0, 20.0).norm()
+        p = p.copy(points = p.points + ElPoint(1, PointKind.SOCKET, 1007, 1000, nx = n.x, ny = n.y))
+        val pts = listOf(P(1007.0, 1000.0), P(780.0, 1000.0), P(780.0, 2000.0))
+        val s = WallExit.snap(p, 1, pts)
+        assertEquals(s[1].x, s[2].x, 0.5)
+        kotlin.test.assertTrue(s[1].x > 800, "moved against the wall: ${s[1]}")
+    }
+
+    @Test fun tidyFixesSavedCableAndSlidesBox() {
+        var p = PlanOps.addWall(Plan("t", "t"), 1000, 0, 1000, 3000, 200)
+        p = p.copy(points = p.points + ElPoint(1, PointKind.SOCKET, 1000, 1000, nx = -1.0) + ElPoint(2, PointKind.SOCKET, 1000, 2000, nx = -1.0) +
+            ElPoint(3, PointKind.SOCKET, 0, 2000, nx = 1.0))
+        // a cable along y = 2000 from socket 3 to a box at x 780, the box on to socket 2; the new one from socket 1 down to the box
+        p = p.copy(points = p.points + ElPoint(4, PointKind.JUNCTION, 780, 2000))
+        p = PlanOps.addRoute(p, 3, 4, emptyList(), RouteLevel.CEILING)
+        p = PlanOps.addRoute(p, 4, 2, emptyList(), RouteLevel.CEILING)
+        p = PlanOps.addRoute(p, 1, 4, listOf(P(780.0, 1000.0)), RouteLevel.CEILING)
+        val t = WallExit.tidy(p)
+        val box = t.points.first { it.id == 4 }
+        assertEquals(820, box.x)
+        assertEquals(820, t.routes.first { it.from == 1 }.via[0].x)
+    }
+}
