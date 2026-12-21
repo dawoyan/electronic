@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/workout_widget_background"
+    android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp">
+    <LinearLayout android:id="@+id/widget_details" android:layout_width="0dp"
+        android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical"
+        android:orientation="vertical" android:paddingStart="4dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <TextView android:id="@+id/widget_time" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="02:00" android:textColor="#FFFFFF"
+                android:textSize="22sp" android:textStyle="bold" android:fontFamily="sans-serif-medium" />
+            <!-- Headphone battery; below 30 % the flipper alternates red text / nothing = blinking. -->
+            <ViewFlipper android:id="@+id/widget_batt" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_marginStart="10dp"
+                android:autoStart="true" android:flipInterval="600" android:visibility="gone">
+                <TextView android:id="@+id/widget_batt_a" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:text="🎧 80%" android:textColor="#C9CFDA"
+                    android:textSize="15sp" android:textStyle="bold" android:maxLines="1" />
+                <TextView android:id="@+id/widget_batt_b" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:text="🎧 80%" android:textColor="#C9CFDA"
+                    android:textSize="15sp" android:textStyle="bold" android:maxLines="1" />
+            </ViewFlipper>
+        </LinearLayout>
+        <TextView android:id="@+id/widget_status" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="OFF · 0 sets" android:textColor="#C9CFDA"
+            android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <TextView android:id="@+id/widget_play" android:layout_width="48dp" android:layout_height="match_parent"
+        android:gravity="center" android:text="▶" android:textColor="#FFFFFF" android:textSize="21sp"
+        android:contentDescription="Start timer" />
+    <TextView android:id="@+id/widget_reset" android:layout_width="48dp" android:layout_height="match_parent"
+        android:gravity="center" android:text="↻" android:textColor="#FFFFFF" android:textSize="26sp"
+        android:contentDescription="Reset timer and sets" />
+    <TextView android:id="@+id/widget_stop" android:layout_width="48dp" android:layout_height="match_parent"
+        android:gravity="center" android:text="■" android:textColor="#FFFFFF" android:textSize="19sp"
+        android:contentDescription="Stop timer" />
+</LinearLayout>

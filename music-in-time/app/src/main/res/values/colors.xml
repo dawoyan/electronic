@@ -1,0 +1,9 @@
+<resources>
+    <color name="purple_500">#FF6750A4</color>
+    <color name="teal_500">#FF008577</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="delete_red">#FFD32F2F</color>
+    <color name="played_gray">#FF9E9E9E</color>
+    <color name="ic_launcher_background">#FF6750A4</color>
+</resources>

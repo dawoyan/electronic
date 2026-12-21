@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Legacy BT perms for API < 31 -->
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <!-- Legacy BT scan requirement pre-Android 12, and (unconditionally, all API
+         levels) the GPS place/activity auto-context feature (see
+         com.musicintime.context) — off by default, only requested when the user
+         turns "Auto" on from the main menu. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Gym timer: show the countdown over the lock screen (screen on for the last seconds). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application
+        android:name=".App"
+        android:allowBackup="true"
+        android:requestLegacyExternalStorage="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MusicInTime"
+        tools:targetApi="34">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.settings.SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
+            android:name=".ui.workoutlog.WorkoutLogActivity"
+            android:exported="false"
+            android:label="Workout log"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
+            android:name=".ui.debug.DebugActivity"
+            android:exported="false"
+            android:label="@string/debug_log"
+            android:parentActivityName=".ui.settings.SettingsActivity" />
+
+        <activity
+            android:name=".ui.addfolder.FolderPickerActivity"
+            android:exported="false"
+            android:label="@string/pick_mp3s_title"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
+            android:name=".ui.pick.LibraryPickerActivity"
+            android:exported="false"
+            android:label="@string/from_library"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
+            android:name=".ui.pick.FilterListActivity"
+            android:exported="false"
+            android:label="@string/genres_title"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
+            android:name=".ui.genres.GenreEditorActivity"
+            android:exported="false"
+            android:label="@string/edit_genres"
+            android:windowSoftInputMode="adjustResize"
+            android:parentActivityName=".ui.settings.SettingsActivity" />
+
+        <activity
+            android:name=".ui.devices.DeviceTagEditorActivity"
+            android:exported="false"
+            android:label="@string/edit_device_tags"
+            android:windowSoftInputMode="adjustResize"
+            android:parentActivityName=".ui.settings.SettingsActivity" />
+
+        <activity
+            android:name=".ui.places.PlaceRulesActivity"
+            android:exported="false"
+            android:label="@string/edit_places"
+            android:windowSoftInputMode="adjustResize"
+            android:parentActivityName=".ui.settings.SettingsActivity" />
+
+        <activity
+            android:name=".ui.collections.CollectionsActivity"
+            android:exported="false"
+            android:label="@string/collections"
+            android:windowSoftInputMode="adjustResize"
+            android:parentActivityName=".ui.settings.SettingsActivity" />
+
+        <activity
+            android:name=".ui.collections.CollectionDetailActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:parentActivityName=".ui.collections.CollectionsActivity" />
+
+        <!-- Media3 MediaSessionService: owns ExoPlayer + MediaStyle notification. -->
+        <service
+            android:name=".service.PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <!-- Gym timer: a logical media route so Android 14+ routes the volume keys to this
+             app's media session (see GymKeysRoute.kt). Audio is unaffected. Bound only
+             by the system's media router. -->
+        <service
+            android:name=".service.GymKeysRouteProvider"
+            android:exported="true"
+            tools:targetApi="30">
+            <intent-filter>
+                <action android:name="android.media.MediaRoute2ProviderService" />
+            </intent-filter>
+        </service>
+
+        <!-- Gym timer countdown over the lock screen; own task so closing it returns to the lock screen. -->
+        <activity
+            android:name=".workout.CountdownActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.musicintime.countdown"
+            android:theme="@style/Theme.MusicInTime"
+            android:turnScreenOn="true" />
+
+        <!-- Gym workout timer: foreground only while the timer is on, so bells keep
+             ringing with the screen locked / music paused. Plays audio (the bells). -->
+        <service
+            android:name=".workout.WorkoutTimerService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <receiver android:name=".workout.WorkoutTimerWidget" android:exported="true" android:label="Workout timer">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/workout_timer_widget_info" />
+        </receiver>
+
+        <receiver android:name=".workout.WorkoutWidgetActionReceiver" android:exported="false" />
+
+        <!-- Lets a hardware/AVRCP media-button event (e.g. the car head unit's own
+             Play button) restart PlaybackService and resume the last session even
+             after the service/process was fully killed. Media3 wires this up
+             automatically once declared. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Wake-up trigger. ACL_CONNECTED / ACL_DISCONNECTED are on the implicit-
+             broadcast exemption list and require BLUETOOTH_CONNECT on API 31+, which
+             also exempts the FGS background-start restriction. The receiver only
+             hands off to PlaybackService, which then confirms the A2DP audio
+             profile via the BluetoothA2dp proxy before doing anything. -->
+        <receiver
+            android:name=".service.BtConnectionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECT_REQUESTED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Target of the PendingIntents ContextMonitor registers with the Geofencing
+             and FusedLocationProvider APIs; not exported, only Play services (same
+             app-level trust boundary as the PendingIntent it was handed) invokes it. -->
+        <receiver
+            android:name=".context.ContextTriggerReceiver"
+            android:exported="false" />
+
+    </application>
+
+</manifest>

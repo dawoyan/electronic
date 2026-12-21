@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_shuffle"
+        android:title="@string/shuffle_queue"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_sort_date_desc"
+        android:title="@string/sort_queue_date_desc"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_genres"
+        android:title="@string/genres_title"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_artists"
+        android:title="@string/artists_title"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_search_songs"
+        android:title="@string/search_songs_title"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_collections"
+        android:title="@string/collections"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_auto"
+        android:title="@string/auto_off"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_where"
+        android:title="@string/where_am_i"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_workout_log"
+        android:title="🏋 Workout log"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_settings"
+        android:title="@string/settings"
+        app:showAsAction="never" />
+</menu>
